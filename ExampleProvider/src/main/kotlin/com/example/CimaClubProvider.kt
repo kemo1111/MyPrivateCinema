@@ -181,23 +181,14 @@ class CimaClubProvider : MainAPI() {
         }
     }
 
-    /** All 7 servers the site lists for the title, in the site's own
-     * order. One failing server never takes the others down.
-     *
-     * v45: Cloudstream has NO extractor for ANY of the 7 embed hosts
-     * (verified against the 104 built-in extractors in
-     * recloudstream/cloudstream), so plain loadExtractor returns
-     * false for all of them. The 2Embed page is the one host whose
-     * real player URL is in its own HTML (iframe data-src), so it
-     * gets a custom path: fetch the page, take the data-src, and
-     * hand THAT to loadExtractor (a StreamWish URL for movies,
-     * which Cloudstream knows). The other 6 still go through
-     * loadExtractor as before - they fail today, but stay as
-     * fallbacks in case Cloudstream ever adds extractors for them.
-     * SmashyStream/AnyEmbed needs a Turnstile attestation,
-     * VidLink/VidSrc need WASM decryption, MultiEmbed is
-     * Cloudflare-gated + encrypted - none of those can be done by
-     * a plain MainAPI plugin (see README). */
+    /** v46: لا يُمرَّر أي شيء إلى loadExtractor إطلاقاً — لا يوجد
+     * مستخرج لأي من المضيفين السبعة في Cloudstream (تم التحقق من
+     * الـ104)، والمطابقة الغامضة قد توجّه الروابط لمستخرج خاطئ
+     * يعيد «نجاحاً» بلا أي رابط. السلسلة تُتبَّع بنفسها (2Embed ->
+     * swish -> 2vcdn -> فك التشفير) بالإضافة إلى المسار المباشر
+     * vidsrc.buzz. المضيفون الستة الآخرون متوقفون مؤقتاً: إذا أضاف
+     * Cloudstream مستقبلاً مستخرجاً حقيقياً لأحدهم يمكن إعادة
+     * توصيله حينها. */
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -211,19 +202,35 @@ class CimaClubProvider : MainAPI() {
             try {
                 if (label == "2Embed") {
                     if (resolveTwoEmbed(embedUrl, data, subtitleCallback, callback)) found = true
-                } else if (loadExtractor(embedUrl, data, subtitleCallback, callback)) {
-                    found = true
+                    // v46: مسار vidsrc.buzz المباشر (نفس الواجهة الخلفية
+                    // لمضيف data-src الخاص بالمسلسلات).
+                    if (resolveVidsrc(d.tmdbId, d.isSeries, d.season, d.episode, data, subtitleCallback, callback)) found = true
                 }
+                // v46: المضيفون الستة الآخرون (SmashyStream, VidLink,
+                // Videasy, VidSrc, VidSrc.to, MultiEmbed) لم يعودوا
+                // يُمرَّرون إلى loadExtractor: لا يوجد مستخرج لأي منهم
+                // في Cloudstream (تم التحقق من الـ104)، والمطابقة
+                // الغامضة (>80 Levenshtein partialRatio) قد توجّه
+                // روابطهم لمستخرج خاطئ يعيد «نجاحاً» بلا أي رابط —
+                // وهذا بالضبط ما كان ينتج «سيرفر واحد ثم No Links Found».
             } catch (_: Exception) {
             }
         }
         return found
     }
 
-    /** 2Embed: fetch the embed page, read the real player URL out
-     * of <iframe id="iframesrc" data-src="...">, and resolve THAT
-     * through loadExtractor (which unshortens it and matches the
-     * StreamWish extractor). Falls back to the plain embed URL. */
+    /** 2Embed، v46: اتّباع السلسلة التي يستخدمها الموقع نفسه بدلاً من
+     * تمرير رابط الهيكل إلى loadExtractor (الذي لا يملك مستخرجاً له،
+     * والذي قد يوجّهه لمستخرج خاطئ عبر المطابقة الغامضة فيعيد «نجاحاً»
+     * بلا أي رابط):
+     *   صفحة 2Embed -> data-src (صفحة swish) -> قاعدة swish.js ->
+     *   2vcdn.skin/e/<id> -> فك تشفير JWPlayer -> hls4/hls3/hls2.
+     * كل رابط يُعاد مباشرة كـExtractorLink (M3U8، والـReferer هو صفحة
+     * 2vcdn). الحالة الحية 2026-11-28 (من جهاز التطوير): السلسلة تُحلّ
+     * حتى النهاية، لكن مقاطع hls4 ميتة (TikTok 404)، وhls2/hls3
+     * يجيبان 403 — فالاختبار على الهاتف هو الفيصل (عنوان IP جهاز
+     * التطوير يتغيّر مع كل طلب، مما قد يكسر الروابط الموقّعة المرتبطة
+     * بعنوان IP؛ بينما الهاتف له عنوان واحد ثابت نسبياً). */
     private suspend fun resolveTwoEmbed(
         embedUrl: String,
         referer: String,
@@ -231,18 +238,70 @@ class CimaClubProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         return try {
-            val html = app.get(embedUrl, headers = mapOf("Referer" to referer), timeout = 15L).text
-            val dataSrc = CimaClubParser.twoEmbedDataSrc(html)
-            if (dataSrc != null && dataSrc.startsWith("http")) {
-                if (loadExtractor(dataSrc, embedUrl, subtitleCallback, callback)) return true
+            // صفحة 2Embed متذبذبة من جهاز التطوير (جسم فارغ/توقف TLS
+            // أحياناً): محاولتان، الثانية بدون Referer.
+            var embedHtml: String? = null
+            for (attempt in 0 until 2) {
+                try {
+                    val h = if (attempt == 0) mapOf("Referer" to referer) else emptyMap<String, String>()
+                    val t = app.get(embedUrl, headers = h, timeout = 15L).text
+                    if (t.isNotBlank()) { embedHtml = t; break }
+                } catch (_: Exception) { }
             }
-            loadExtractor(embedUrl, referer, subtitleCallback, callback)
+            val dataSrc = embedHtml?.let { CimaClubParser.twoEmbedDataSrc(it) } ?: return false
+            val swishHtml = app.get(dataSrc, headers = mapOf("Referer" to embedUrl), timeout = 15L).text
+            val playerUrl = CimaClubParser.swishPlayerUrl(swishHtml) ?: return false
+            val playerHtml = app.get(playerUrl, headers = mapOf("Referer" to dataSrc), timeout = 15L).text
+            val unpacked = MyCimaServers.unpackPackedJs(playerHtml) ?: return false
+            val links = CimaClubParser.vcdnLinks(unpacked)
+            if (links.isEmpty()) return false
+            for ((key, link) in links) {
+                callback(
+                    newExtractorLink("Cima Club", "2vcdn $key", link, ExtractorLinkType.M3U8) {
+                        this.referer = playerUrl
+                        this.quality = Qualities.Unknown.value
+                    }
+                )
+            }
+            true
         } catch (_: Exception) {
-            try {
-                loadExtractor(embedUrl, referer, subtitleCallback, callback)
-            } catch (_: Exception) {
-                false
+            false
+        }
+    }
+
+    /** vidsrc.buzz، v46: المسار المباشر (وهو نفس مضيف data-src
+     * للمسلسلات، ويُستخدم للأفلام أيضاً لأن صفحة تضمين الفيلم تحمل
+     * نفس مشغّل Q بالتوكن):
+     *   صفحة التضمين -> توكن Q -> /pl/api.php?a=sources -> روابط وسائط.
+     * جهد أفضل: الـAPI يجيب 403 {"error":"unavailable"} من جهاز
+     * التطوير، لذلك تُحلَّل الاستجابة بطريقة لا تعتمد على المخطط
+     * (أي رابط .m3u8/.mp4 فيها). */
+    private suspend fun resolveVidsrc(
+        tmdbId: String, isSeries: Boolean, season: Int, episode: Int,
+        referer: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        return try {
+            val embedUrl = if (!isSeries) "https://vidsrc.buzz/embed/movie/$tmdbId"
+                else "https://vidsrc.buzz/embed/tv/$tmdbId/$season/$episode"
+            val html = app.get(embedUrl, headers = mapOf("Referer" to referer), timeout = 15L).text
+            val sourcesUrl = CimaClubParser.vidsrcSourcesUrl(html) ?: return false
+            val json = app.get(sourcesUrl, headers = mapOf("Referer" to embedUrl), timeout = 15L).text
+            val urls = CimaClubParser.vidsrcMediaUrls(json)
+            if (urls.isEmpty()) return false
+            for (u in urls) {
+                val type = if (u.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                callback(
+                    newExtractorLink("Cima Club", "vidsrc", u, type) {
+                        this.referer = embedUrl
+                        this.quality = Qualities.Unknown.value
+                    }
+                )
             }
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 }

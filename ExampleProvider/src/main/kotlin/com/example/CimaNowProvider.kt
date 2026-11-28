@@ -219,7 +219,7 @@ class CimaNowProvider : MainAPI() {
             // The gate redirects blocked requests to /home/; that
             // page is not an encrypted watch page, so decrypting it
             // returns null and we fall through to path 2 below.
-            app.get(watchingUrl, headers = mapOf("Referer" to data), timeout = 20L).text
+            app.get(watchingUrl, headers = mapOf("Referer" to data), timeout = 12L).text
         } catch (_: Exception) {
             null
         }
@@ -260,15 +260,15 @@ class CimaNowProvider : MainAPI() {
         }
         if (found) return true
         // ---- Path 2 (v45 fallback): wp-json -> post id -> switch ----
+        // v46: استدعاءات switch الستة تعمل بالتوازي (amap) بدلاً من واحداً
+        // تلو الآخر: بالتتابع كان يمكن أن تحرق 6 × 15 ثانية = 90 ثانية بعد
+        // محاولة المسار المباشر. واستعلام wp-json يحصل على محاولة ثانية
+        // بترويسات مخفّفة (بدون Referer) إذا لم تُرجع الأولى معرّف منشور.
         try {
             val slug = CimaNowWatch.postSlug(data) ?: return false
-            val wpJson = app.get(
-                CimaNowWatch.wpJsonUrl(mainUrl, slug),
-                headers = mapOf("Referer" to data),
-                timeout = 15L
-            ).text
+            val wpJson = wpJsonWithFallback(slug, data) ?: return false
             val postId = CimaNowWatch.postIdFromWpJson(wpJson) ?: return false
-            for ((index, name) in CimaNowWatch.KNOWN_SERVER_INDICES) {
+            CimaNowWatch.KNOWN_SERVER_INDICES.amap { (index, name) ->
                 try {
                     val server = CimaNowWatch.Server(index, postId, name)
                     val switchHtml = app.get(
@@ -276,7 +276,7 @@ class CimaNowProvider : MainAPI() {
                         headers = mapOf("Referer" to data),
                         timeout = 15L
                     ).text
-                    val embed = CimaNowWatch.iframeFromSwitch(switchHtml) ?: continue
+                    val embed = CimaNowWatch.iframeFromSwitch(switchHtml) ?: return@amap
                     if (resolveEmbed(embed, data, name, subtitleCallback, callback)) found = true
                 } catch (_: Exception) {
                 }
@@ -284,5 +284,24 @@ class CimaNowProvider : MainAPI() {
         } catch (_: Exception) {
         }
         return found
+    }
+
+    /** استعلام wp-json مع محاولة ثانية بترويسات مخفّفة (بدون Referer):
+     * أحياناً يتحدّى Cloudflare المحاولة الأولى المُبصَّمة ويمرّر
+     * الثانية الأبسط. يعيد نص الاستجابة الخام، أو null إذا فشلت
+     * المحاولتان. */
+    private suspend fun wpJsonWithFallback(slug: String, referer: String): String? {
+        val url = CimaNowWatch.wpJsonUrl(mainUrl, slug)
+        val first = try {
+            app.get(url, headers = mapOf("Referer" to referer), timeout = 15L).text
+        } catch (_: Exception) {
+            null
+        }
+        if (first != null && CimaNowWatch.postIdFromWpJson(first) != null) return first
+        return try {
+            app.get(url, timeout = 15L).text
+        } catch (_: Exception) {
+            null
+        }
     }
 }

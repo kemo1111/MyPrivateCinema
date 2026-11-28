@@ -271,4 +271,105 @@ object CimaClubParser {
         }
         return out
     }
+
+// ------------------------------------------------------------------
+// 2vcdn (v46): رابط data-src في 2Embed ليس StreamWish. إنه صفحة
+// "swish" هيكلية (streamsrcs.2embed.cc/swish?id=...): 1,299 بايت،
+// فيها <iframe id="framesrc" src="<id>"> تحمل مجرّد id، وملف
+// swish.js يعيد كتابتها وقت التشغيل إلى "https://2vcdn.skin/e/" + id.
+// v45 كان يمرّر رابط swish إلى loadExtractor، الذي لا يملك مستخرجاً
+// له (وقد يوجّهه لمستخرج خاطئ عبر المطابقة الغامضة). v46 يتبع
+// السلسلة بنفسه. مثبت حياً 2026-11-28 (Iron Man 1726):
+//   swish 200 (1,299 بايت، iframe src "wkkitxki0iya")
+//   -> https://2vcdn.skin/e/wkkitxki0iya 200 (14,501 بايت، JWPlayer
+//      + كتلة eval واحدة) -> فك التشفير -> links.hls4/hls3/hls2.
+// ------------------------------------------------------------------
+
+/** رابط المشغّل الحقيقي خلف صفحة swish: الـid في الـiframe يُعاد
+ * كتابته تماماً كما يفعل swish.js في الصفحة نفسها
+ * ("https://2vcdn.skin/e/" + id). يعيد null إذا لم توجد iframe
+ * framesrc. وإذا كان src رابطاً كاملاً أصلاً يُعاد كما هو. */
+fun swishPlayerUrl(swishHtml: String): String? {
+    return try {
+        val doc = org.jsoup.Jsoup.parse(swishHtml)
+        val src = doc.selectFirst("iframe#framesrc")?.attr("src")?.trim()
+            ?: doc.selectFirst("iframe[src]")?.attr("src")?.trim()
+            ?: return null
+        if (src.isBlank()) return null
+        if (src.startsWith("http://") || src.startsWith("https://")) src
+        else "https://2vcdn.skin/e/$src"
+    } catch (_: Exception) {
+        null
+    }
+}
+
+/** روابط التشغيل من صفحة 2vcdn بعد فك تشفيرها، بالترتيب الذي
+ * يستخدمه المشغّل نفسه (hls4 ثم hls3 ثم hls2 — فالإعداد يقرأ
+ * links.hls4 || links.hls3 || links.hls2). hls4 رابط نسبي
+ * /stream/.../master.m3u8 يُحلّ مقابل 2vcdn.skin. فارغة إذا لم
+ * توجد روابط في الصفحة. يعيد أزواج (الاسم، الرابط). */
+fun vcdnLinks(unpacked: String): List<Pair<String, String>> {
+    val out = mutableListOf<Pair<String, String>>()
+    for (key in listOf("hls4", "hls3", "hls2")) {
+        val raw = Regex(""""$key"\s*:\s*"([^"]+)"""").find(unpacked)
+            ?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        if (raw.isBlank()) continue
+        val abs = when {
+            raw.startsWith("http://") || raw.startsWith("https://") -> raw
+            raw.startsWith("/") -> "https://2vcdn.skin$raw"
+            else -> continue
+        }
+        if (out.none { it.second == abs }) out.add(key to abs)
+    }
+    return out
+}
+
+// ------------------------------------------------------------------
+// vidsrc.buzz (v46): التضمين المباشر للعنوان
+// (https://vidsrc.buzz/embed/movie/<tmdbId> و
+// /embed/tv/<tmdbId>/<s>/<e>) صفحة مشغّل ~100KB تحمل كائن Q:
+// Q = {"type":"movie","id":"tt0371746","s":0,"e":0,"t":"<token>",...}.
+// ومصادرها من /pl/api.php?a=sources&type=..&id=..&s=..&e=..&t=..
+// (وسم <base href="/pl/"> يجعل api.php النسبي يُحلّ هناك).
+// مثبت حياً 2026-11-28: صفحة التضمين تجيب 200 ومعها التوكن؛
+// أما استدعاء api.php فيجيب 403 {"error":"unavailable"} من جهاز
+// التطوير هذا (محجوب) — فالاختبار على الهاتف هو الفيصل.
+// ------------------------------------------------------------------
+
+data class VidsrcQuery(val type: String, val id: String, val season: Int, val episode: Int, val token: String)
+
+/** كائن Q في صفحة تضمين vidsrc.buzz، أو null. */
+fun vidsrcQuery(embedHtml: String): VidsrcQuery? {
+    return try {
+        val m = Regex(
+            """Q\s*=\s*\{"type"\s*:\s*"([^"]+)"\s*,\s*"id"\s*:\s*"([^"]+)"\s*,\s*"s"\s*:\s*(\d+)\s*,\s*"e"\s*:\s*(\d+)\s*,\s*"t"\s*:\s*"([^"]+)""""
+        ).find(embedHtml) ?: return null
+        val (type, id, s, e, token) = m.destructured
+        if (type.isBlank() || id.isBlank() || token.isBlank()) return null
+        VidsrcQuery(type, id, s.toIntOrNull() ?: 0, e.toIntOrNull() ?: 0, token)
+    } catch (_: Exception) {
+        null
+    }
+}
+
+/** رابط API المصادر لصفحة تضمين vidsrc.buzz، أو null. */
+fun vidsrcSourcesUrl(embedHtml: String): String? {
+    val q = vidsrcQuery(embedHtml) ?: return null
+    val enc = java.net.URLEncoder.encode(q.token, "UTF-8")
+    return "https://vidsrc.buzz/pl/api.php?a=sources&type=${q.type}&id=${q.id}&s=${q.season}&e=${q.episode}&t=$enc"
+}
+
+/** روابط التشغيل من استجابة مصادر vidsrc.buzz. مخطط JSON الدقيق
+ * لا يمكن التحقق منه من جهاز التطوير (الـAPI يجيب 403 هناك)،
+ * لذلك يُبحث بطريقة لا تعتمد على المخطط عن أي رابط .m3u8/.mp4 —
+ * نفس أسلوب MyCimaServers.okstreamMediaUrl. فارغة إذا لم تحمل
+ * الاستجابة أي رابط وسائط. */
+fun vidsrcMediaUrls(json: String): List<String> {
+    return try {
+        Regex("""https?://[^\s"\\]+\.(?:m3u8|mp4)(?:[?#][^\s"\\]*)?""")
+            .findAll(json).map { it.value }.distinct().toList()
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
 }
