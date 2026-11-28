@@ -31,6 +31,28 @@ class MyCimaParserTest {
         assertEquals(s.size, s.distinct().size)
     }
 
+    // ---- v41: direct download servers ("سيرفرات التحميل") ----
+    // The movie.html fixture has no Download section (trimmed), so the
+    // section is tested with inline HTML copied from the live Ebenezer
+    // 2026 page (token is stable across fetches, 2026-11-28).
+    @Test fun downloadLinksParsedWithLabel() {
+        val html = """
+            <html><body><div class="Download--Wecima--Single"><titleshape>سيرفرات التحميل</titleshape>
+            <ul class="List--Download--Wecima--Single">
+            <li><a href="https://mycima-my.com/?secure_stream=eJxFjMsOQDAQRb-m2xYpLbt6_UaDmYRgNEgkvl6Mhc3JyUnuHc8zHIVSCLRMNMsBgOQRugEVbBctWwdK1LmwqaitKPVLZ7gY9paZe04x0zH1N_NNj4Q37j6Jksz_X87xY8xefV2uQT8DDCaY.abc850a1d20a0b2e"><quality>تحميل مباشر</quality><resolution><i class="ion ion-md-tv"></i> 720p HD</resolution></a></li>
+            </ul></div></body></html>
+        """.trimIndent()
+        val links = MyCimaParser.downloadLinks(Jsoup.parse(html))
+        assertEquals(1, links.size)
+        assertTrue(links[0].first.startsWith("https://mycima-my.com/?secure_stream="))
+        assertEquals("تحميل مباشر 720p HD", links[0].second)
+    }
+
+    @Test fun downloadLinksEmptyWithoutSection() {
+        assertTrue(MyCimaParser.downloadLinks(doc("movie.html")).isEmpty())
+        assertTrue(MyCimaParser.downloadLinks(Jsoup.parse("<html></html>")).isEmpty())
+    }
+
     @Test fun movieDetailHasNoEpisodes() {
         val d = MyCimaParser.detail(doc("movie.html"))
         assertTrue(d.episodes.isEmpty())

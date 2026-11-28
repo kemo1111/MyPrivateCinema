@@ -81,4 +81,68 @@ class MyCimaServersTest {
         assertNull(MyCimaServers.vidoneTarget("https://mycima-my.com/?edn_player=abc"))
         assertNull(MyCimaServers.vidoneTarget("https://example.com/"))
     }
+
+    // v41: generic mycima-my.com base64 redirects (live values, 2026-11-28).
+    @Test fun redirectTargetDecodesAllParamNames() {
+        assertEquals(
+            "https://okstream.online/embed-7w6w417xxhdv.html",
+            MyCimaServers.redirectTarget(vidoneUrl)
+        )
+        assertEquals(
+            "https://fastvip.space/e/wabxddopxsuu",
+            MyCimaServers.redirectTarget(
+                "https://mycima-my.com?mycimafsd=aHR0cHM6Ly9mYXN0dmlwLnNwYWNlL2Uvd2FieGRkb3B4c3V1"
+            )
+        )
+        assertEquals(
+            "https://linkfas2.ecotabia.online/download.php?id=Sikandar-2025-HD-1080p.mp4",
+            MyCimaServers.redirectTarget(
+                "https://mycima-my.com?slp_watch=aHR0cHM6Ly9saW5rZmFzMi5lY290YWJpYS5vbmxpbmUvZG93bmxvYWQucGhwP2lkPVNpa2FuZGFyLTIwMjUtSEQtMTA4MHAubXA0"
+            )
+        )
+    }
+
+    @Test fun redirectTargetSkipsPlayerIds() {
+        // edn_player / my_player ids do not decode to http, so they are
+        // not redirects - the ArtPlayer branch handles them instead.
+        assertNull(MyCimaServers.redirectTarget(ednUrl))
+        assertNull(MyCimaServers.redirectTarget("https://mycima-my.com/?my_player=ysuZfXLR"))
+        assertNull(MyCimaServers.redirectTarget("https://example.com/?x=aHR0cHM6Ly9leGFtcGxlLmNvbQ"))
+    }
+
+    @Test fun directMediaDetection() {
+        assertTrue(MyCimaServers.isDirectMedia("https://linkfas2.ecotabia.online/download.php?id=Sikandar-2025-HD-1080p.mp4"))
+        assertTrue(MyCimaServers.isDirectMedia("https://cdn.example.com/hls/master.m3u8?t=abc"))
+        assertFalse(MyCimaServers.isDirectMedia("https://fastvip.space/e/wabxddopxsuu"))
+        assertFalse(MyCimaServers.isDirectMedia("https://okstream.online/embed-7w6w417xxhdv.html"))
+    }
+
+    // v41: okstream packed JS. Fixture is the real <script> eval block
+    // from the Ebenezer embed page (okstream.online, 2026-11-28).
+    @Test fun okstreamUnpacksToJwplayerSetup() {
+        val unpacked = MyCimaServers.unpackPackedJs(doc("okstream_packed.html"))
+        assertNotNull(unpacked)
+        assertTrue(unpacked!!.contains("jwplayer(\"vplayer\").setup"))
+        assertTrue(unpacked.contains("sources:"))
+    }
+
+    @Test fun okstreamMediaUrlIsPatternNotToken() {
+        // The token in the URL expires (a fresh one is issued per page
+        // load - the live Hunchback page already had a different token
+        // and host path), so assert the shape, never the exact URL.
+        val unpacked = MyCimaServers.unpackPackedJs(doc("okstream_packed.html"))!!
+        val url = MyCimaServers.okstreamMediaUrl(unpacked)
+        assertNotNull(url)
+        assertTrue(url!!.startsWith("https://"))
+        assertTrue(url.contains(".cloudcdn.casa/hls2/"))
+        assertTrue(url.contains("master.m3u8"))
+        assertTrue(url.contains("7w6w417xxhdv_h"))
+    }
+
+    @Test fun okstreamUnpackNullOnPlainPages() {
+        assertNull(MyCimaServers.unpackPackedJs("<html><body>no player here</body></html>"))
+        assertNull(MyCimaServers.unpackPackedJs("Video embed restricted for this domain"))
+        assertNull(MyCimaServers.unpackPackedJs(doc("okstream_restricted.html")))
+        assertNull(MyCimaServers.okstreamMediaUrl("jwplayer(\"vplayer\").setup({sources:[]})"))
+    }
 }
