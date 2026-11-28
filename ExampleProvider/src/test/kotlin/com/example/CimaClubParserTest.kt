@@ -125,4 +125,70 @@ class CimaClubParserTest {
         assertEquals(CimaClubParser.EpisodeInfo(1, 1, "The National Anthem"), eps.first())
         assertEquals(CimaClubParser.EpisodeInfo(7, 6, "USS Callister: Into Infinity"), eps.last())
     }
+
+    // ---- v46: 2vcdn chain (live fixtures 2026-11-28) ----
+    @Test fun swishPlayerUrlLiveFixture() {
+        val html = text("swish.html")
+        assertEquals("https://2vcdn.skin/e/wkkitxki0iya", CimaClubParser.swishPlayerUrl(html))
+    }
+
+    @Test fun swishPlayerUrlMissingReturnsNull() {
+        assertNull(CimaClubParser.swishPlayerUrl("<html><body>no iframe</body></html>"))
+    }
+
+    @Test fun vcdnUnpackLiveFixture() {
+        val html = text("vcdn_ironman.html")
+        val unpacked = MyCimaServers.unpackPackedJs(html)
+        assertNotNull(unpacked)
+        val links = CimaClubParser.vcdnLinks(unpacked!!)
+        assertEquals(3, links.size)
+        assertEquals("hls4", links[0].first)
+        assertTrue(links[0].second.startsWith("https://2vcdn.skin/stream/"))
+        assertTrue(links[0].second.endsWith("/master.m3u8"))
+        assertEquals("hls3", links[1].first)
+        assertEquals("hls2", links[2].first)
+    }
+
+    @Test fun vcdnLinksSynthetic() {
+        val unpacked = """links = {"hls4": "/stream/abc/1773932/master.m3u8", "hls2": "https://x.example/hls2/01/a/master.m3u8", "hls3": "https://y.example/hls3/01/a/master.txt"}"""
+        val links = CimaClubParser.vcdnLinks(unpacked)
+        assertEquals(3, links.size)
+        assertEquals("https://2vcdn.skin/stream/abc/1773932/master.m3u8", links[0].second)
+    }
+
+    @Test fun vcdnLinksSkipsBlankAndDedupes() {
+        val unpacked = """links = {"hls4": "", "hls2": "https://x.example/m.m3u8", "hls3": "https://x.example/m.m3u8"}"""
+        val links = CimaClubParser.vcdnLinks(unpacked)
+        assertEquals(1, links.size)
+    }
+
+    // ---- v46: vidsrc.buzz direct path (synthetic snippets) ----
+    @Test fun vidsrcQuerySynthetic() {
+        val html = """<script>Q = {"type":"movie","id":"tt0371746","s":0,"e":0,"t":"eyJjIjoiYWJjIn0.abc","ap":false}</script>"""
+        val q = CimaClubParser.vidsrcQuery(html)
+        assertNotNull(q)
+        assertEquals("movie", q!!.type)
+        assertEquals("tt0371746", q.id)
+        assertEquals(0, q.season)
+        assertEquals(0, q.episode)
+        assertTrue(q.token.startsWith("eyJ"))
+    }
+
+    @Test fun vidsrcSourcesUrlSynthetic() {
+        val html = """Q = {"type":"tv","id":"tt1234567","s":2,"e":3,"t":"tok123"}"""
+        val url = CimaClubParser.vidsrcSourcesUrl(html)
+        assertEquals("https://vidsrc.buzz/pl/api.php?a=sources&type=tv&id=tt1234567&s=2&e=3&t=tok123", url)
+    }
+
+    @Test fun vidsrcMediaUrlsSynthetic() {
+        val json = """{"sources":[{"file":"https://cdn.example/a/master.m3u8"},{"file":"https://cdn.example/b.mp4"}], "poster":"https://cdn.example/p.jpg"}"""
+        val urls = CimaClubParser.vidsrcMediaUrls(json)
+        assertEquals(2, urls.size)
+        assertTrue(urls[0].endsWith("master.m3u8"))
+        assertTrue(urls[1].endsWith("b.mp4"))
+    }
+
+    @Test fun vidsrcMediaUrlsEmpty() {
+        assertTrue(CimaClubParser.vidsrcMediaUrls("""{"error":"unavailable"}""").isEmpty())
+    }
 }
