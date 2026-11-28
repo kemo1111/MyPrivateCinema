@@ -182,8 +182,22 @@ class CimaClubProvider : MainAPI() {
     }
 
     /** All 7 servers the site lists for the title, in the site's own
-     * order, each handed to loadExtractor (Cloudstream knows these
-     * embed hosts). One failing server never takes the others down. */
+     * order. One failing server never takes the others down.
+     *
+     * v45: Cloudstream has NO extractor for ANY of the 7 embed hosts
+     * (verified against the 104 built-in extractors in
+     * recloudstream/cloudstream), so plain loadExtractor returns
+     * false for all of them. The 2Embed page is the one host whose
+     * real player URL is in its own HTML (iframe data-src), so it
+     * gets a custom path: fetch the page, take the data-src, and
+     * hand THAT to loadExtractor (a StreamWish URL for movies,
+     * which Cloudstream knows). The other 6 still go through
+     * loadExtractor as before - they fail today, but stay as
+     * fallbacks in case Cloudstream ever adds extractors for them.
+     * SmashyStream/AnyEmbed needs a Turnstile attestation,
+     * VidLink/VidSrc need WASM decryption, MultiEmbed is
+     * Cloudflare-gated + encrypted - none of those can be done by
+     * a plain MainAPI plugin (see README). */
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -195,10 +209,40 @@ class CimaClubProvider : MainAPI() {
         var found = false
         embeds.amap { (label, embedUrl) ->
             try {
-                if (loadExtractor(embedUrl, data, subtitleCallback, callback)) found = true
+                if (label == "2Embed") {
+                    if (resolveTwoEmbed(embedUrl, data, subtitleCallback, callback)) found = true
+                } else if (loadExtractor(embedUrl, data, subtitleCallback, callback)) {
+                    found = true
+                }
             } catch (_: Exception) {
             }
         }
         return found
+    }
+
+    /** 2Embed: fetch the embed page, read the real player URL out
+     * of <iframe id="iframesrc" data-src="...">, and resolve THAT
+     * through loadExtractor (which unshortens it and matches the
+     * StreamWish extractor). Falls back to the plain embed URL. */
+    private suspend fun resolveTwoEmbed(
+        embedUrl: String,
+        referer: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        return try {
+            val html = app.get(embedUrl, headers = mapOf("Referer" to referer), timeout = 15L).text
+            val dataSrc = CimaClubParser.twoEmbedDataSrc(html)
+            if (dataSrc != null && dataSrc.startsWith("http")) {
+                if (loadExtractor(dataSrc, embedUrl, subtitleCallback, callback)) return true
+            }
+            loadExtractor(embedUrl, referer, subtitleCallback, callback)
+        } catch (_: Exception) {
+            try {
+                loadExtractor(embedUrl, referer, subtitleCallback, callback)
+            } catch (_: Exception) {
+                false
+            }
+        }
     }
 }

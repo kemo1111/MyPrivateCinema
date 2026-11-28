@@ -188,63 +188,100 @@ class CimaNowProvider : MainAPI() {
     // the detail page's watch button is a freex shortlink, and the
     // real watch page is encrypted and gated by a Cloudflare
     // Turnstile captcha that only a real browser can solve. So the
-    // provider tries the direct path: fetch <detail-url>watching/
-    // with the detail page as Referer; if the server answers with
-    // an encrypted watch page (instead of a redirect to /home/ or
-    // the block page), decrypt it, read the <ul id="watch"> server
-    // list, and resolve every server through core.php?action=switch
-    // (which returns one <iframe> per server). When the gate blocks
-    // the direct fetch - the normal case today - this returns false
-    // instead of fake links; browsing/search/detail still work.
-    // A WebView surf (open the watch page, let the user solve the
-    // captcha, read the stream off the network) is the only way to
-    // play when the gate is up, and it is out of scope for this
-    // plain MainAPI provider - see README.
+    // provider tries TWO paths, in order:
+    //  1. Direct: fetch <detail-url>watching/ with the detail page
+    //     as Referer; if the server answers with an encrypted watch
+    //     page, decrypt it, read the <ul id="watch"> server list,
+    //     and resolve every server through core.php?action=switch.
+    //  2. v45 fallback: WordPress REST API -> post id -> the same
+    //     core.php?action=switch for each known server index. The
+    //     switch endpoint itself needs no Turnstile token, so if
+    //     the phone can reach wp-json + core.php, real servers come
+    //     back even while the watch page stays gated. Best effort
+    //     and unverified from the dev VM (Cloudflare 403s the whole
+    //     domain there) - see CimaNowWatch + README.
+    // When both paths fail this returns false instead of fake
+    // links; browsing/search/detail still work. A WebView surf
+    // (open the watch page, let the user solve the captcha, read
+    // the stream off the network) is the only way to play when
+    // the gate is up, and it is out of scope for this plain
+    // MainAPI provider - see README.
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
+        var found = false
+        // ---- Path 1: direct watching/ page ----
         val watchingUrl = CimaNowWatch.watchingUrl(data)
         val rawHtml = try {
             // The gate redirects blocked requests to /home/; that
             // page is not an encrypted watch page, so decrypting it
-            // returns null and we fail gracefully below.
+            // returns null and we fall through to path 2 below.
             app.get(watchingUrl, headers = mapOf("Referer" to data), timeout = 20L).text
         } catch (_: Exception) {
-            return false
-        }
-        val decrypted = try {
-            CimaNowWatch.decryptWatchPage(rawHtml)
-        } catch (_: Exception) {
             null
-        } ?: return false
-        val servers = try {
-            CimaNowWatch.servers(decrypted)
-        } catch (_: Exception) {
-            emptyList()
         }
-        if (servers.isEmpty()) return false
-        var found = false
-        // The page's own selected embed, if present, is free.
-        try {
-            CimaNowWatch.defaultEmbed(decrypted)?.let { embed ->
-                if (resolveEmbed(embed, watchingUrl, "Cima Now", subtitleCallback, callback)) found = true
-            }
-        } catch (_: Exception) {
-        }
-        servers.amap { server ->
+        val decrypted = rawHtml?.let {
             try {
-                val switchHtml = app.get(
-                    CimaNowWatch.switchUrl(mainUrl, server),
-                    headers = mapOf("Referer" to watchingUrl),
-                    timeout = 15L
-                ).text
-                val embed = CimaNowWatch.iframeFromSwitch(switchHtml) ?: return@amap
-                if (resolveEmbed(embed, watchingUrl, server.name, subtitleCallback, callback)) found = true
+                CimaNowWatch.decryptWatchPage(it)
             } catch (_: Exception) {
+                null
             }
+        }
+        if (decrypted != null) {
+            val servers = try {
+                CimaNowWatch.servers(decrypted)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (servers.isNotEmpty()) {
+                // The page's own selected embed, if present, is free.
+                try {
+                    CimaNowWatch.defaultEmbed(decrypted)?.let { embed ->
+                        if (resolveEmbed(embed, watchingUrl, "Cima Now", subtitleCallback, callback)) found = true
+                    }
+                } catch (_: Exception) {
+                }
+                servers.amap { server ->
+                    try {
+                        val switchHtml = app.get(
+                            CimaNowWatch.switchUrl(mainUrl, server),
+                            headers = mapOf("Referer" to watchingUrl),
+                            timeout = 15L
+                        ).text
+                        val embed = CimaNowWatch.iframeFromSwitch(switchHtml) ?: return@amap
+                        if (resolveEmbed(embed, watchingUrl, server.name, subtitleCallback, callback)) found = true
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
+        if (found) return true
+        // ---- Path 2 (v45 fallback): wp-json -> post id -> switch ----
+        try {
+            val slug = CimaNowWatch.postSlug(data) ?: return false
+            val wpJson = app.get(
+                CimaNowWatch.wpJsonUrl(mainUrl, slug),
+                headers = mapOf("Referer" to data),
+                timeout = 15L
+            ).text
+            val postId = CimaNowWatch.postIdFromWpJson(wpJson) ?: return false
+            for ((index, name) in CimaNowWatch.KNOWN_SERVER_INDICES) {
+                try {
+                    val server = CimaNowWatch.Server(index, postId, name)
+                    val switchHtml = app.get(
+                        CimaNowWatch.switchUrl(mainUrl, server),
+                        headers = mapOf("Referer" to data),
+                        timeout = 15L
+                    ).text
+                    val embed = CimaNowWatch.iframeFromSwitch(switchHtml) ?: continue
+                    if (resolveEmbed(embed, data, name, subtitleCallback, callback)) found = true
+                } catch (_: Exception) {
+                }
+            }
+        } catch (_: Exception) {
         }
         return found
     }

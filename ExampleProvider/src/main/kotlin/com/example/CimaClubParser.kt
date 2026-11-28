@@ -164,13 +164,37 @@ object CimaClubParser {
             Embed("MultiEmbed", "https://multiembed.mov/?video_id=$tmdbId&tmdb=1")
         ) else listOf(
             Embed("SmashyStream", "https://embed.smashystream.com/playere.php?tmdb=$tmdbId&season=$season&episode=$episode"),
-            Embed("2Embed", "https://www.2embed.cc/embedtv/$tmdbId&s=$season&e=$episode"),
+            // v45: was ".../embedtv/$tmdbId&s=$season&e=$episode" (no '?')
+            // - the '&' becomes part of the path, the server rejects it
+            // (verified live: HTTP 000 with '&', HTTP 200 with '?').
+            Embed("2Embed", "https://www.2embed.cc/embedtv/$tmdbId?s=$season&e=$episode"),
             Embed("VidLink", "https://vidlink.pro/tv/$tmdbId/$season/$episode"),
             Embed("Videasy", "https://player.videasy.net/tv/$tmdbId/$season/$episode"),
             Embed("VidSrc", "https://vidsrc.me/embed/tv?tmdb=$tmdbId&season=$season&episode=$episode"),
             Embed("VidSrc.to", "https://vidsrc.to/embed/tv/$tmdbId/$season/$episode"),
             Embed("MultiEmbed", "https://multiembed.mov/?video_id=$tmdbId&tmdb=1&s=$season&e=$episode")
         )
+    }
+
+    // ------------------------------------------------------------------
+    // 2Embed (v45): Cloudstream has NO extractor for 2embed.cc, so
+    // loadExtractor on the embed URL always returns false. But the
+    // embed page itself is plain HTML carrying the real player in
+    // <iframe id="iframesrc" data-src="..."> (verified live
+    // 2026-11-28, movie 1726: streamsrcs.2embed.cc/swish?id=...
+    // - a StreamWish URL, which Cloudstream DOES know via
+    // unshortenLinkSafe + the StreamWish extractor; TV pages carry
+    // a vidsrc.buzz embed instead). Returns the data-src, or null.
+    // ------------------------------------------------------------------
+
+    fun twoEmbedDataSrc(html: String): String? {
+        return try {
+            val doc = org.jsoup.Jsoup.parse(html)
+            doc.selectFirst("iframe#iframesrc[data-src]")?.attr("data-src")?.trim()?.takeIf { it.isNotBlank() }
+                ?: doc.selectFirst("iframe[data-src]")?.attr("data-src")?.trim()?.takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     // ------------------------------------------------------------------

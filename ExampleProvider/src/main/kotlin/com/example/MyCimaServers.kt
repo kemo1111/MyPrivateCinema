@@ -303,6 +303,21 @@ object MyCimaServers {
         "Cache-Control" to "no-cache"
     )
 
+    /** v45: minimal headers for okstream retries 2-3. Same idea as
+     * OKSTREAM_EMBED_HEADERS (no Referer, Cache-Control: no-cache)
+     * but WITHOUT the Sec-Fetch-* headers: on some networks
+     * Sec-Fetch-Site: cross-site trips Cloudflare's bot detection
+     * and the embed comes back as a challenge page instead of the
+     * player. Alternating the fingerprint across attempts gives the
+     * fetch two different chances to pass. Verified live
+     * 2026-11-28: plain no-Referer fetch returns the 9,421-byte
+     * player page with the packed eval block. */
+    val OKSTREAM_MINIMAL_HEADERS: Map<String, String> = mapOf(
+        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language" to "en-US,en;q=0.9",
+        "Cache-Control" to "no-cache"
+    )
+
     /** v44: true when an okstream embed fetch did NOT return a usable
      * player page - the 38-byte "Video embed restricted" page, a
      * Cloudflare challenge, an empty/error body, or any page without
@@ -310,6 +325,10 @@ object MyCimaServers {
     fun isOkstreamRestricted(html: String): Boolean {
         if (html.isBlank() || html.length < 500) return true
         if (html.contains("Video embed restricted")) return true
+        // v45: Cloudflare's "Just a moment" challenge page has no
+        // packed block either, but name it explicitly so a retry
+        // with different headers is clearly the right move.
+        if (html.contains("Just a moment")) return true
         if (html.contains("cf-turnstile") || html.contains("Attention Required")) return true
         return !html.contains("eval(function(p,a,c,k,e,d)")
     }

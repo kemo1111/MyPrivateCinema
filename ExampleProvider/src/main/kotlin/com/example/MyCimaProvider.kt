@@ -357,10 +357,16 @@ class MyCimaProvider : MainAPI() {
     ): Boolean {
         var html: String? = null
         for (attempt in 0 until MyCimaServers.OKSTREAM_FETCH_ATTEMPTS) {
+            // v45: attempt 0 uses the full browser headers; later
+            // attempts use the minimal set (no Sec-Fetch-*), so a
+            // network that challenges one fingerprint may pass the
+            // other. Both sets send NO Referer.
+            val headers = if (attempt == 0) MyCimaServers.OKSTREAM_EMBED_HEADERS
+                else MyCimaServers.OKSTREAM_MINIMAL_HEADERS
             html = try {
                 app.get(
                     embedUrl,
-                    headers = MyCimaServers.OKSTREAM_EMBED_HEADERS,
+                    headers = headers,
                     timeout = 20L
                 ).text
             } catch (_: Exception) {
