@@ -295,7 +295,12 @@ class MyCimaProvider : MainAPI() {
                         inner != null && loadExtractor(inner, serverUrl, subtitleCallback, callback)
                     }
                 }
-                else -> loadExtractor(serverUrl, data, subtitleCallback, callback)
+                else -> {
+                    val ok = try { loadExtractor(serverUrl, data, subtitleCallback, callback) } catch (_: Exception) { false }
+                    // v47: JS-only TMDB embeds (vidsrc family etc.) have no extractor: sniff them in a WebView.
+                    ok || (WebEmbedResolver.isJsEmbedHost(serverUrl) &&
+                        WebEmbedResolver.sniff("MyCima", "web " + (runCatching { java.net.URI(serverUrl).host }.getOrNull() ?: "server"), serverUrl, data, callback))
+                }
             }
         } catch (_: Exception) {
             false

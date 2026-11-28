@@ -201,10 +201,16 @@ class CimaClubProvider : MainAPI() {
         embeds.amap { (label, embedUrl) ->
             try {
                 if (label == "2Embed") {
-                    if (resolveTwoEmbed(embedUrl, data, subtitleCallback, callback)) found = true
+                    var own = resolveTwoEmbed(embedUrl, data, subtitleCallback, callback)
                     // v46: مسار vidsrc.buzz المباشر (نفس الواجهة الخلفية
                     // لمضيف data-src الخاص بالمسلسلات).
-                    if (resolveVidsrc(d.tmdbId, d.isSeries, d.season, d.episode, data, subtitleCallback, callback)) found = true
+                    if (resolveVidsrc(d.tmdbId, d.isSeries, d.season, d.episode, data, subtitleCallback, callback)) own = true
+                    if (!own) own = WebEmbedResolver.sniff("Cima Club", "web 2Embed", embedUrl, data, callback)
+                    if (own) found = true
+                }
+                // v47: كل مضيف JS يُجرَّب في WebView التطبيق (أول طلب m3u8/mp4 حقيقي).
+                if (label != "2Embed") {
+                    if (WebEmbedResolver.sniff("Cima Club", "web $label", embedUrl, data, callback)) found = true
                 }
                 // v46: المضيفون الستة الآخرون (SmashyStream, VidLink,
                 // Videasy, VidSrc, VidSrc.to, MultiEmbed) لم يعودوا
