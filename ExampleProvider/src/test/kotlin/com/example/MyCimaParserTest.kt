@@ -48,4 +48,56 @@ class MyCimaParserTest {
         assertTrue(e.select(MyCimaParser.CARD).mapNotNull { MyCimaParser.card(it) }.isEmpty())
         assertTrue(MyCimaParser.servers(e).isEmpty())
     }
+
+    // ---- v40: Melody template (maycima.co) ----
+
+    @Test fun melodyDetect() {
+        assertEquals(MyCimaParser.Template.MELODY, MyCimaParser.detect(doc("melody_list.html")))
+        assertEquals(MyCimaParser.Template.WECIMA, MyCimaParser.detect(doc("list.html")))
+        assertEquals(MyCimaParser.Template.UNKNOWN, MyCimaParser.detect(Jsoup.parse("<html></html>")))
+    }
+
+    @Test fun melodyMovieCards() {
+        val cards = doc("melody_list.html").select(MyCimaParser.MELODY_CARD)
+            .mapNotNull { MyCimaParser.cardMelody(it) }
+        assertEquals(2, cards.size)
+        cards.forEach {
+            assertEquals(MyCimaParser.Kind.MOVIE, it.type)
+            assertTrue(it.url.contains("watch.php?vid="))
+            assertNotNull(it.poster)
+            assertTrue(it.title.isNotBlank())
+        }
+    }
+
+    @Test fun melodySeriesCards() {
+        val cards = doc("melody_series.html").select(MyCimaParser.MELODY_CARD)
+            .mapNotNull { MyCimaParser.cardMelody(it) }
+        assertEquals(2, cards.size)
+        cards.forEach {
+            assertEquals(MyCimaParser.Kind.SERIES, it.type)
+            assertTrue(it.url.contains("series.php"))
+        }
+    }
+
+    @Test fun melodyWatchDetail() {
+        val d = MyCimaParser.detailMelody(doc("melody_watch.html"))
+        assertTrue(d.title.isNotBlank())
+        assertNotNull(d.poster)
+        assertTrue(d.episodes.isEmpty())
+        assertTrue(MyCimaParser.servers(doc("melody_watch.html")).any { it.contains("embed.php") })
+    }
+
+    @Test fun melodySeriesDetailEpisodes() {
+        val d = MyCimaParser.detailMelody(doc("melody_series_detail.html"))
+        assertEquals(6, d.episodes.size)
+        assertEquals(listOf(1, 2, 3, 4, 5, 6), d.episodes.map { it.number })
+        assertTrue(d.episodes.all { it.url.contains("watch.php?vid=") })
+    }
+
+    @Test fun melodyHasNext() {
+        val p1 = Jsoup.parse("""<html><body><a href="movies.php?page=2">2</a></body></html>""")
+        assertTrue(MyCimaParser.hasNextMelody(p1, 1))
+        val p2 = Jsoup.parse("""<html><body><a href="movies.php?page=2">2</a></body></html>""")
+        assertFalse(MyCimaParser.hasNextMelody(p2, 2))
+    }
 }

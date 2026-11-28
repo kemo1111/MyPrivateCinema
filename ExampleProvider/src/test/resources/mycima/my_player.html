@@ -1,0 +1,197 @@
+<html><head><title>مشاهدة وبث مباشر</title></head><body><div class="artplayer-app"></div>
+<script>
+const videoUrl = "https://link.cddn.space/715d26fe00b881e9b5184746d02c1ded";
+        let videoQuality = [];
+
+        if (!videoUrl.includes('.m3u8')) {
+            videoQuality = [
+                { default: true, html: 'تلقائي', url: videoUrl },
+                { html: '1080p', url: videoUrl.replace('v.mp4', '1080.mp4') },
+                { html: '720p', url: videoUrl.replace('v.mp4', '720.mp4') },
+                { html: '480p', url: videoUrl.replace('v.mp4', '480.mp4') },
+                { html: '360p', url: videoUrl.replace('v.mp4', '360.mp4') }
+            ];
+        }
+
+        const art = new Artplayer({
+            container: '.artplayer-app',
+            url: videoUrl,
+            type: "mp4",
+            theme: '#E50914', 
+            volume: 1.0,
+            isLive: false,
+            muted: false,
+            autoplay: false,
+            pip: false, 
+            autoSize: false,
+            autoMini: true,
+            screenshot: false,
+            setting: true,
+            loop: false,
+            flip: true,
+            playbackRate: true,
+            aspectRatio: true,
+            fullscreen: true,
+            fullscreenWeb: false,
+            subtitleOffset: true,
+            miniProgressBar: true,
+            mutex: true,
+            backdrop: true,
+            playsInline: true,
+            autoPlayback: true,
+            airplay: true,
+            quality: videoQuality,
+            fastForward: true,
+            lock: true, 
+            autoOrientation: true,
+            clickToPause: true,
+
+            controls: [
+                {
+                    position: 'left',
+                    index: 11,
+                    html: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="art-icon"><path d="M11 17l-5-5 5-5M18 17l-5-5 5-5"/></svg>',
+                    tooltip: 'تأخير 10 ثوانٍ',
+                    style: { marginRight: '5px' },
+                    click: function () {
+                        art.backward = 10;
+                    },
+                },
+                {
+                    position: 'left',
+                    index: 12,
+                    html: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="art-icon"><path d="M13 17l5-5-5-5M6 17l5-5-5-5"/></svg>',
+                    tooltip: 'تقديم 10 ثوانٍ',
+                    style: { marginRight: '10px' },
+                    click: function () {
+                        art.forward = 10;
+                    },
+                }
+            ],
+
+            customType: {
+                m3u8: function (video, url) {
+                    if (Hls.isSupported()) {
+                        const hls = new Hls();
+                        hls.loadSource(url);
+                        hls.attachMedia(video);
+                        art.on('destroy', () => hls.destroy());
+                    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                        video.src = url;
+                    } else {
+                        art.notice.show = 'خطأ: متصفحك لا يدعم تشغيل هذا النوع من السيرفرات';
+                    }
+                }
+            },
+
+            layers: [
+                {
+                    name: 'skip-left',
+                    html: `
+                        <div class="icon-bg">
+                            <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm2.4 13.6c-.32 0-.64-.12-.88-.36l-3-3c-.48-.48-.48-1.28 0-1.76l3-3c.48-.48 1.28-.48 1.76 0s.48 1.28 0 1.76L13.12 12l2.16 2.16c.48.48.48 1.28 0 1.76-.24.24-.56.36-.88.36z"/></svg>
+                        </div>
+                        <span class="custom-skip-time">10 ثوانٍ</span>
+                    `,
+                    style: {},
+                    click: function () {
+                        if (art.lock) return;
+                        const now = Date.now();
+                        if (now - this.lastTap < 300) {
+                            art.backward = 10;
+                            const el = art.plugins['customSkipPlugin'].leftEl;
+                            if (el) {
+                                el.classList.add('active');
+                                setTimeout(() => el.classList.remove('active'), 500);
+                            }
+                        }
+                        this.lastTap = now;
+                    },
+                    mounted: function (element) {
+                        element.className = 'custom-skip-layer left';
+                        element.lastTap = 0;
+                    }
+                },
+                {
+                    name: 'skip-right',
+                    html: `
+                        <div class="icon-bg">
+                             <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2.4 13.6c-.32 0-.64-.12-.88-.36-.48-.48-.48-1.28 0-1.76l2.16-2.16-2.16-2.16c-.48-.48-.48-1.28 0-1.76.48-.48 1.28-.48 1.76 0l3 3c-.48.48.48 1.28 0 1.76l-3 3c-.24.24-.56.36-.88.36z"/></svg>
+                        </div>
+                        <span class="custom-skip-time">10 ثوانٍ</span>
+                    `,
+                    style: {},
+                    click: function () {
+                        if (art.lock) return;
+                        const now = Date.now();
+                        if (now - this.lastTap < 300) {
+                            art.forward = 10;
+                            const el = art.plugins['customSkipPlugin'].rightEl;
+                            if (el) {
+                                el.classList.add('active');
+                                setTimeout(() => el.classList.remove('active'), 500);
+                            }
+                        }
+                        this.lastTap = now;
+                    },
+                    mounted: function (element) {
+                        element.className = 'custom-skip-layer right';
+                        element.lastTap = 0;
+                    }
+                }
+            ],
+
+            plugins: [
+                // تفعيل إضافة إعلانات VAST برابطك الجديد
+                artplayerPluginVast({
+                    url: 'https://s.magsrv.com/v1/vast.php?idz=5985158',
+                    audio: true,
+                    loading: true,
+                    muted: false,
+                    clickType: 'link',
+                }),
+                bin => {
+                    function customSkipPlugin(artInstance) {
+                        artInstance.on('ready', () => {
+                            artInstance.plugins['customSkipPlugin'] = {
+                                leftEl: artInstance.template.$layers['skip-left'],
+                                rightEl: artInstance.template.$layers['skip-right']
+                            };
+                        });
+                    }
+                    return customSkipPlugin(bin);
+                }
+            ]
+        });
+
+        art.on('fullscreen', (state) => {
+            // إرسال حالة ملء الشاشة إلى تطبيق Flutter فقط إن كانت القناة موجودة.
+            // لا يغيّر هذا أي سلوك للمواقع أو المتصفحات العادية.
+            try {
+                if (
+                    window.MyCimaFullscreen &&
+                    typeof window.MyCimaFullscreen.postMessage === 'function'
+                ) {
+                    window.MyCimaFullscreen.postMessage(
+                        state ? 'enter' : 'exit'
+                    );
+                }
+            } catch (e) {}
+
+            const fsBtn = document.querySelector('.art-control-fullscreen');
+            if (fsBtn) {
+                if (state) {
+                    fsBtn.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7"/></svg>';
+                } else {
+                    fsBtn.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>';
+                }
+            }
+
+            if (state && screen.orientation && screen.orientation.lock) {
+                screen.orientation.lock('landscape').catch(() => {});
+            } else if (!state && screen.orientation && screen.orientation.unlock) {
+                screen.orientation.unlock();
+            }
+        });
+    </script>
+</script></body></html>

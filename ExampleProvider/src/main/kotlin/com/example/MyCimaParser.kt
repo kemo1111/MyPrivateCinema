@@ -3,13 +3,35 @@ package com.example
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
-/** Pure HTML parsing for mycima.house (Wecima theme), kept free of network calls so it can be unit tested. */
+/**
+ * Pure HTML parsing for MyCima, kept free of network calls so it can be
+ * unit tested. v40: dual template.
+ *
+ *  - WECIMA template (mycima.house, mycima.gdn): WordPress theme with
+ *    div.Grid--WecimaPosts / div.GridItem cards, posters in
+ *    data-lazy-style, detail Title--Content--Single-begin + EpisodesList,
+ *    servers as li[data-watch] (older hosts used button.mc-server-btn).
+ *  - MELODY template (maycima.co): PHP Melody theme with
+ *    div.pm-video-thumb cards linking to watch.php?vid= (movies/episodes)
+ *    or series.php?mita_series= (series), watch pages with an
+ *    embed.php iframe, series pages with mita-season-panel episode links.
+ *
+ * detect() decides per page, so a host that switches template (like
+ * wecimas.live did in Nov 2026) no longer returns 0 cards silently: the
+ * Melody branch parses it instead. Every function is defensive: unknown
+ * or empty HTML yields empty results, never an exception.
+ */
 object MyCimaParser {
     // Listings live in div.Grid--WecimaPosts; search results live in
     // div.BlocksHolder instead (same GridItem cards, different container).
     const val CARD = "div.Grid--WecimaPosts div.GridItem, div.BlocksHolder div.GridItem"
 
+    /** One Melody video/series card. The <li> wrapper holds the same card. */
+    const val MELODY_CARD = "div.pm-video-thumb"
+
     enum class Kind { MOVIE, SERIES, ANIME }
+
+    enum class Template { WECIMA, MELODY, UNKNOWN }
 
     data class Card(val title: String, val url: String, val poster: String?, val year: Int?, val type: Kind)
     data class Ep(val url: String, val name: String, val number: Int)
@@ -24,6 +46,15 @@ object MyCimaParser {
 
     private fun clean(full: String, year: Int?): String =
         full.replace(if (year != null) "($year)" else "", "").replace(noise, "").trim()
+
+    /** Which template served this page. Checked in this order because a
+     * Wecima page never contains pm-video-thumb, while a Melody page never
+     * contains Grid--WecimaPosts. */
+    fun detect(doc: Document): Template = when {
+        doc.selectFirst("div.Grid--WecimaPosts, div.BlocksHolder") != null -> Template.WECIMA
+        doc.selectFirst("div.pm-video-thumb") != null -> Template.MELODY
+        else -> Template.UNKNOWN
+    }
 
     private val urlInStyle = Regex("""url\(["']?(https?://[^"')]+)""")
 
@@ -60,6 +91,32 @@ object MyCimaParser {
         return Card(clean(full, year), href, poster, year, type)
     }
 
+    /** One Melody card. `el` is div.pm-video-thumb. The link is either a
+     * watch.php?vid= video (movie or episode) or a
+     * series.php?mita_series= series page; the caption holds the same
+     * title, so the thumb alone is enough. */
+    fun cardMelody(el: Element): Card? {
+        val a = el.selectFirst("a[href*=watch.php?vid=], a[href*=series.php?mita_series=]") ?: return null
+        val href = a.attr("abs:href").ifBlank { a.attr("href") }
+        if (href.isBlank()) return null
+        val full = a.attr("title").ifBlank {
+            el.parent()?.selectFirst("div.caption h3 a")?.text().orEmpty()
+        }.ifBlank { el.selectFirst("img")?.attr("alt").orEmpty() }
+        if (full.isBlank()) return null
+        val year = firstInt(full)
+        val poster = el.selectFirst("img")?.attr("abs:src")?.ifBlank { null }
+            ?: el.selectFirst("img")?.attr("src")?.ifBlank { null }
+            ?: el.selectFirst("img")?.attr("data-src")?.ifBlank { null }
+        val type = when {
+            href.contains("series.php") -> Kind.SERIES
+            full.contains("انمي") || full.contains("أنمي") -> Kind.ANIME
+            full.contains("مسلسل") || full.contains("الحلقة") -> Kind.SERIES
+            full.contains("فيلم") -> Kind.MOVIE
+            else -> Kind.MOVIE
+        }
+        return Card(clean(full, year), href, poster, year, type)
+    }
+
     fun detail(doc: Document): Detail {
         val raw = doc.selectFirst("div.Title--Content--Single-begin h1")?.text()
             ?: doc.selectFirst("meta[property=og:title]")?.attr("content")
@@ -81,14 +138,58 @@ object MyCimaParser {
         return Detail(clean(raw, year), year, poster, plot, eps, raw.contains("انمي") || raw.contains("أنمي"))
     }
 
+    /** Melody detail. A watch.php page is one video (movie or episode):
+     * title/poster from og:* tags, plot from the description block,
+     * no episode list. A series.php page lists its episodes in
+     * mita-season-panel links; its title is the series name. */
+    fun detailMelody(doc: Document): Detail {
+        val raw = doc.selectFirst("meta[property=og:title]")?.attr("content")?.ifBlank { null }
+            ?: doc.selectFirst("title")?.text()?.substringBefore(" - ")?.ifBlank { null }
+            ?: "بدون عنوان"
+        val year = firstInt(raw)
+        val poster = doc.selectFirst("meta[property=og:image]")?.attr("content")?.ifBlank { null }
+        val plot = doc.selectFirst("div[itemprop=description]")?.text()?.ifBlank { null }
+            ?: doc.selectFirst("meta[property=og:description]")?.attr("content")?.ifBlank { null }
+        val links = doc.select("div.mita-season-panel a[href*=watch.php?vid=]")
+            .distinctBy { it.attr("abs:href").ifBlank { it.attr("href") } }
+        val eps = links.mapIndexed { i, el ->
+            val href = el.attr("abs:href").ifBlank { el.attr("href") }
+            val name = el.attr("title").trim().ifBlank { "الحلقة ${i + 1}" }
+            Ep(href, name, firstInt(name) ?: (i + 1))
+        }.sortedBy { it.number }
+        return Detail(clean(raw, year), year, poster, plot, eps, raw.contains("انمي") || raw.contains("أنمي"))
+    }
+
     /** This site's own server embeds, in page order, http(s) only, de-duplicated.
      * mycima.house lists them as li[data-watch]; older wecimas.live used
-     * button.mc-server-btn[data-url]. Both are accepted. */
+     * button.mc-server-btn[data-url]. Both are accepted. Melody embed.php
+     * iframes are included too, so the union works on either template. */
     fun servers(doc: Document): List<String> =
-        doc.select("li[data-watch], button.mc-server-btn[data-url]").map {
+        (doc.select("li[data-watch], button.mc-server-btn[data-url]").map {
             it.attr("data-watch").ifBlank { it.attr("data-url") }.trim()
+        } + serversMelody(doc)).filter { it.startsWith("http") }.distinct()
+
+    /** Melody servers: the watch page embeds one player iframe,
+     * embed.php?vid=... . The provider then fetches that page and tries
+     * the inner third-party iframe as well. Best-effort: the inner host
+     * changes per video and Cloudstream may not have an extractor for it,
+     * so loadLinks can still return false for a Melody video. */
+    fun serversMelody(doc: Document): List<String> =
+        doc.select("iframe[src*=embed.php]").map {
+            it.attr("abs:src").ifBlank { it.attr("src") }.trim()
         }.filter { it.startsWith("http") }.distinct()
+
+    /** Inner player URL of a Melody embed.php page (one iframe). Pure
+     * parsing; the provider fetches the page. Empty when not an embed page. */
+    fun melodyEmbedInner(doc: Document): String? =
+        doc.selectFirst("iframe[src]")?.attr("abs:src")?.ifBlank { null }
+            ?: doc.selectFirst("iframe[src]")?.attr("src")?.ifBlank { null }
 
     fun hasNext(doc: Document): Boolean = doc.selectFirst("link[rel=next]") != null ||
         doc.selectFirst("a.next.page-numbers") != null
+
+    /** Melody pagination is ?page=N (movies.php, all-series.php,
+     * search.php). True when a link to the next page number exists. */
+    fun hasNextMelody(doc: Document, page: Int): Boolean =
+        doc.selectFirst("a[href*=\"page=${page + 1}\"]") != null
 }

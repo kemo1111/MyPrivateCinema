@@ -5,6 +5,9 @@ package com.example
  * 2026-11-28), so the provider searches the site for the exact genre label
  * instead of opening a genre page. Genres are reached through search because
  * they are not home rows.
+ * v40 note: the Melody template (maycima.co) does have category.php
+ * categories, but they are a different list from these 23 labels, so
+ * genre-as-search is kept on both templates for one consistent behaviour.
  */
 object MyCimaGenres {
     data class Genre(val slug: String, val label: String)

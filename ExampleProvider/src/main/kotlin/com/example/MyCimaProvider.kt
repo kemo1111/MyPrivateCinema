@@ -2,16 +2,20 @@ package com.example
 
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
+import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
 class MyCimaProvider : MainAPI() {
-    // 2026-11-28: wecimas.live now redirects every path to maycima.co (a
-    // different Melody template), so its Grid--WecimaPosts cards are gone
-    // and home/search/detail all came back empty in the app. mycima.house
-    // serves the same Wecima theme and was verified live on 2026-11-28:
-    // /movies/ and /series/ return distinct listings, /search/<q> returns
-    // results, detail pages keep Title--Content--Single-begin and
-    // EpisodesList, servers are li[data-watch].
+    // v40: the primary host. The ACTIVE host can change at runtime (see
+    // activeDomain): when mycima.house dies, the provider tries the next
+    // domain from MyCimaDomains (remote config first, hardcoded list as
+    // fallback) instead of returning empty rows forever. mainPage below
+    // only seeds the two row titles; getMainPage rebuilds the URLs from
+    // the active domain and template every time.
+    // 2026-11-28: wecimas.live redirects every path to maycima.co (a
+    // different Melody template), so its Grid--WecimaPosts cards are gone.
+    // mycima.house serves the same Wecima theme and was verified live:
+    // /movies/ 55 cards, /series/ 41 cards, search 1/1, detail 2 servers.
     override var mainUrl = "https://mycima.house"
     override var name = "MyCima Kemo"
     override val hasMainPage = true
@@ -25,8 +29,60 @@ class MyCimaProvider : MainAPI() {
         "$mainUrl/series/" to "مسلسلات"
     )
 
-    private fun Element.toSearchResult(): SearchResponse? {
-        val c = MyCimaParser.card(this) ?: return null
+    private companion object {
+        val listings = ListingLoader<SearchResponse>()
+    }
+
+    /** The domain currently serving us, picked live (see MyCimaDomains).
+     * Updated whenever another domain is the first to return real cards. */
+    private var active: MyCimaDomains.Domain? = null
+
+    private suspend fun activeDomain(): MyCimaDomains.Domain {
+        active?.let { return it }
+        val domains = try {
+            MyCimaDomains.domains()
+        } catch (_: Exception) {
+            MyCimaDomains.DEFAULT_DOMAINS
+        }
+        val picked = try {
+            MyCimaDomains.pickWorking(domains)
+        } catch (_: Exception) {
+            null
+        } ?: domains.first()
+        active = picked
+        mainUrl = picked.base
+        return picked
+    }
+
+    private fun rowPath(domain: MyCimaDomains.Domain, row: String, page: Int): String {
+        val base = domain.base
+        return when (domain.template) {
+            MyCimaDomains.Template.WECIMA -> when (row) {
+                "مسلسلات" -> if (page > 1) "$base/series/?offset=$page" else "$base/series/"
+                else -> if (page > 1) "$base/movies/page/$page/" else "$base/movies/"
+            }
+            MyCimaDomains.Template.MELODY -> when (row) {
+                "مسلسلات" -> if (page > 1) "$base/all-series.php?page=$page" else "$base/all-series.php"
+                else -> if (page > 1) "$base/movies.php?page=$page" else "$base/movies.php"
+            }
+        }
+    }
+
+    private fun searchPath(domain: MyCimaDomains.Domain, q: String, page: Int): String {
+        val base = domain.base
+        return when (domain.template) {
+            MyCimaDomains.Template.WECIMA ->
+                if (page > 1) "$base/search/$q/page/$page/" else "$base/search/$q"
+            MyCimaDomains.Template.MELODY ->
+                if (page > 1) "$base/search.php?keywords=$q&page=$page" else "$base/search.php?keywords=$q"
+        }
+    }
+
+    private fun Element.toSearchResult(template: MyCimaParser.Template): SearchResponse? {
+        val c = when (template) {
+            MyCimaParser.Template.MELODY -> MyCimaParser.cardMelody(this)
+            else -> MyCimaParser.card(this)
+        } ?: return null
         return when (c.type) {
             MyCimaParser.Kind.MOVIE -> newMovieSearchResponse(c.title, c.url, TvType.Movie) {
                 this.posterUrl = c.poster
@@ -41,85 +97,229 @@ class MyCimaProvider : MainAPI() {
         }
     }
 
+    /** Parse one fetched listing page with the template it actually used.
+     * Unknown template (or an empty page) yields an empty list, never an
+     * exception, so the caller can try the next domain. */
+    private fun parseListing(doc: Document, page: Int): Pair<List<SearchResponse>, Boolean> {
+        return try {
+            when (MyCimaParser.detect(doc)) {
+                MyCimaParser.Template.MELODY -> {
+                    val items = doc.select(MyCimaParser.MELODY_CARD)
+                        .mapNotNull { it.toSearchResult(MyCimaParser.Template.MELODY) }
+                        .distinctBy { it.url }
+                    items to MyCimaParser.hasNextMelody(doc, page)
+                }
+                MyCimaParser.Template.WECIMA -> {
+                    val items = doc.select(MyCimaParser.CARD)
+                        .mapNotNull { it.toSearchResult(MyCimaParser.Template.WECIMA) }
+                        .distinctBy { it.url }
+                    items to MyCimaParser.hasNext(doc)
+                }
+                MyCimaParser.Template.UNKNOWN -> emptyList<SearchResponse>() to false
+            }
+        } catch (_: Exception) {
+            emptyList<SearchResponse>() to false
+        }
+    }
+
+    /** Try each domain in order (active first) until one returns real
+     * cards. The working domain becomes the active one. Never throws. */
+    private suspend fun fetchListing(
+        urls: List<Pair<MyCimaDomains.Domain, String>>,
+        page: Int
+    ): Pair<List<SearchResponse>, Boolean> {
+        for ((domain, url) in urls) {
+            val (items, hasNext) = try {
+                parseListing(app.get(url, timeout = 12L).document, page)
+            } catch (_: Exception) {
+                emptyList<SearchResponse>() to false
+            }
+            if (items.isNotEmpty()) {
+                active = domain
+                mainUrl = domain.base
+                return items to hasNext
+            }
+        }
+        return emptyList<SearchResponse>() to false
+    }
+
+    private suspend fun candidateDomains(): List<MyCimaDomains.Domain> {
+        val first = try { activeDomain() } catch (_: Exception) { MyCimaDomains.PRIMARY }
+        val rest = try {
+            MyCimaDomains.domains()
+        } catch (_: Exception) {
+            MyCimaDomains.DEFAULT_DOMAINS
+        }
+        return (listOf(first) + rest).distinctBy { it.url }
+    }
+
     // mycima.house builds each listing page in 0.5-2s; the home screen asks
     // for every row together. ListingLoader limits that to 3 at a time,
     // retries once, never throws, bounds the whole call and caches only larger good pages.
-    private companion object {
-        val listings = ListingLoader<SearchResponse>()
-    }
-
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        // /movies/ paginates as /movies/page/N/, but /series/ paginates as
-        // /series/?offset=N (its /page/N/ URLs all render page 1).
-        // /tvshows/ does not exist on this host (404).
-        val pageUrl = if (page > 1) {
-            if (request.data.contains("/series/")) "$mainUrl/series/?offset=$page"
-            else "${request.data.trimEnd('/')}/page/$page/"
-        } else request.data
-        val home = listings.load(pageUrl) {
-            app.get(pageUrl, timeout = 20L).document
-                .select(MyCimaParser.CARD)
-                .mapNotNull { it.toSearchResult() }
-                .distinctBy { it.url }
+        val home = try {
+            val domains = candidateDomains()
+            // /movies/ paginates as /movies/page/N/, but /series/ paginates as
+            // /series/?offset=N (its /page/N/ URLs all render page 1).
+            // /tvshows/ does not exist on mycima.house (404). Melody uses
+            // ?page=N on movies.php / all-series.php.
+            val urls = domains.map { it to rowPath(it, request.name, page) }
+            listings.load("${request.name}/$page") { fetchListing(urls, page).first }
+        } catch (_: Exception) {
+            emptyList<SearchResponse>()
         }
         return newHomePageResponse(request.name, home, home.isNotEmpty())
     }
 
-    private suspend fun fetchCards(url: String): Pair<List<SearchResponse>, Boolean> {
-        val doc = app.get(url, timeout = 20L).document
-        val items = doc.select(MyCimaParser.CARD).mapNotNull { it.toSearchResult() }.distinctBy { it.url }
-        return items to MyCimaParser.hasNext(doc)
-    }
+    private suspend fun fetchCards(
+        urls: List<Pair<MyCimaDomains.Domain, String>>,
+        page: Int
+    ): Pair<List<SearchResponse>, Boolean> =
+        fetchListing(urls, page)
 
     // Exact genre name (or "تصنيف <name>") searches by that genre label:
-    // mycima.house has no /genres/<slug>/ pages (404), so a genre is just a
-    // normal site search for its label. Anything else is normal site search.
+    // mycima.house has no /genres/<slug>/ pages (404), and Melody has
+    // category.php categories, not these 23 labels, so a genre is just a
+    // normal site search for its label on either template. Anything else
+    // is normal site search.
     override suspend fun search(query: String, page: Int): SearchResponseList? {
-        val genre = MyCimaGenres.match(query)
-        val q = (genre?.label ?: query).trim().replace(" ", "%20")
-        val url = if (page > 1) "$mainUrl/search/$q/page/$page/" else "$mainUrl/search/$q"
-        val (items, hasNext) = fetchCards(url)
-        return newSearchResponseList(items, hasNext)
-    }
-
-    override suspend fun search(query: String): List<SearchResponse> =
-        search(query, 1)?.items.orEmpty()
-
-    override suspend fun load(url: String): LoadResponse {
-        val d = MyCimaParser.detail(app.get(url).document)
-        return if (d.episodes.isNotEmpty()) {
-            val episodes = d.episodes.map { e ->
-                newEpisode(e.url) {
-                    this.name = e.name
-                    this.episode = e.number
-                }
-            }
-            newTvSeriesLoadResponse(d.title, url, if (d.isAnime) TvType.Anime else TvType.TvSeries, episodes) {
-                this.posterUrl = d.poster
-                this.plot = d.plot
-                this.year = d.year
-            }
-        } else {
-            newMovieLoadResponse(d.title, url, TvType.Movie, url) {
-                this.posterUrl = d.poster
-                this.plot = d.plot
-                this.year = d.year
-            }
+        return try {
+            val genre = MyCimaGenres.match(query)
+            val q = (genre?.label ?: query).trim().replace(" ", "%20")
+            val domains = candidateDomains()
+            val urls = domains.map { it to searchPath(it, q, page) }
+            val (items, hasNext) = fetchCards(urls, page)
+            newSearchResponseList(items, hasNext)
+        } catch (_: Exception) {
+            newSearchResponseList(emptyList(), false)
         }
     }
 
-    // Independent stage: only this site's own servers (li[data-watch]). No cross-site siblings.
+    override suspend fun search(query: String): List<SearchResponse> =
+        try {
+            search(query, 1)?.items.orEmpty()
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+    override suspend fun load(url: String): LoadResponse {
+        return try {
+            val doc = app.get(url).document
+            val d = when (MyCimaParser.detect(doc)) {
+                MyCimaParser.Template.MELODY -> MyCimaParser.detailMelody(doc)
+                else -> MyCimaParser.detail(doc)
+            }
+            if (d.episodes.isNotEmpty()) {
+                val episodes = d.episodes.map { e ->
+                    newEpisode(e.url) {
+                        this.name = e.name
+                        this.episode = e.number
+                    }
+                }
+                newTvSeriesLoadResponse(d.title, url, if (d.isAnime) TvType.Anime else TvType.TvSeries, episodes) {
+                    this.posterUrl = d.poster
+                    this.plot = d.plot
+                    this.year = d.year
+                }
+            } else {
+                newMovieLoadResponse(d.title, url, TvType.Movie, url) {
+                    this.posterUrl = d.poster
+                    this.plot = d.plot
+                    this.year = d.year
+                }
+            }
+        } catch (_: Exception) {
+            // Never throw: a failed load opens as an empty movie page
+            // instead of crashing the app flow.
+            newMovieLoadResponse("MyCima - تعذر تحميل الصفحة", url, TvType.Movie, url)
+        }
+    }
+
+    /** One server embed, resolved to playable links.
+     * Custom mycima-my.com players are handled directly (see
+     * MyCimaServers): loadExtractor does not know those hosts, so the
+     * v39 code returned false for every film even though the detail
+     * page listed 2 servers. Everything else still goes through
+     * loadExtractor. Each server is isolated: one failing server never
+     * takes the others down. */
+    private suspend fun resolveServer(
+        serverUrl: String,
+        data: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        return try {
+            when {
+                MyCimaServers.isArtPlayer(serverUrl) -> {
+                    val html = app.get(
+                        serverUrl,
+                        headers = mapOf("Referer" to data),
+                        timeout = 15L
+                    ).text
+                    val links = MyCimaServers.artLinks(html)
+                    if (links.isEmpty()) {
+                        loadExtractor(serverUrl, data, subtitleCallback, callback)
+                    } else {
+                        for ((quality, label, linkUrl) in links) {
+                            val type = if (linkUrl.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                            callback(
+                                newExtractorLink("MyCima", "edn $label", linkUrl, type) {
+                                    this.referer = serverUrl
+                                    this.quality = if (quality == MyCimaServers.AUTO_QUALITY) Qualities.Unknown.value else quality
+                                }
+                            )
+                        }
+                        true
+                    }
+                }
+                MyCimaServers.isVidone(serverUrl) -> {
+                    val target = MyCimaServers.vidoneTarget(serverUrl) ?: return false
+                    // okstream answers the full player page with NO Referer
+                    // header, but "Video embed restricted for this domain"
+                    // (38 bytes) when ANY Referer is sent - so pass null.
+                    loadExtractor(target, null, subtitleCallback, callback)
+                }
+                MyCimaServers.isOkstream(serverUrl) -> {
+                    loadExtractor(serverUrl, null, subtitleCallback, callback)
+                }
+                serverUrl.contains("embed.php") -> {
+                    // Melody watch-page embed. Try it directly, then the
+                    // inner third-party iframe on the embed page.
+                    if (loadExtractor(serverUrl, data, subtitleCallback, callback)) {
+                        true
+                    } else {
+                        val inner = try {
+                            MyCimaParser.melodyEmbedInner(app.get(serverUrl, timeout = 10L).document)
+                        } catch (_: Exception) {
+                            null
+                        }
+                        inner != null && loadExtractor(inner, serverUrl, subtitleCallback, callback)
+                    }
+                }
+                else -> loadExtractor(serverUrl, data, subtitleCallback, callback)
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    // Independent stage: only this site's own servers. No cross-site siblings.
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val servers = MyCimaParser.servers(app.get(data).document)
+        val servers = try {
+            MyCimaParser.servers(app.get(data).document)
+        } catch (_: Exception) {
+            return false
+        }
+        if (servers.isEmpty()) return false
         var found = false
-        servers.amap { embedUrl ->
+        servers.amap { serverUrl ->
             try {
-                if (loadExtractor(embedUrl, data, subtitleCallback, callback)) found = true
+                if (resolveServer(serverUrl, data, subtitleCallback, callback)) found = true
             } catch (_: Exception) {
             }
         }
