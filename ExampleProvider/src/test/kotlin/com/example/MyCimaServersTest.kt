@@ -195,4 +195,24 @@ class MyCimaServersTest {
         assertEquals("no-cache", headers["Cache-Control"])
         assertEquals(3, MyCimaServers.OKSTREAM_FETCH_ATTEMPTS)
     }
+
+    // v45: the retry headers alternate fingerprints - the minimal
+    // set has no Referer AND no Sec-Fetch-* (those can trip
+    // Cloudflare's bot detection on some networks), and "Just a
+    // moment" counts as restricted so the retry actually happens.
+    @Test fun okstreamMinimalHeadersHaveNoRefererOrSecFetch() {
+        val headers = MyCimaServers.OKSTREAM_MINIMAL_HEADERS
+        assertFalse(headers.keys.any { it.equals("Referer", ignoreCase = true) })
+        assertFalse(headers.keys.any { it.startsWith("Sec-Fetch", ignoreCase = true) })
+        assertEquals("no-cache", headers["Cache-Control"])
+        assertTrue(headers != MyCimaServers.OKSTREAM_EMBED_HEADERS)
+    }
+
+    @Test fun okstreamRestrictedDetectsJustAMoment() {
+        assertTrue(
+            MyCimaServers.isOkstreamRestricted(
+                "<html><head><title>Just a moment...</title></head><body>challenge</body></html>"
+            )
+        )
+    }
 }

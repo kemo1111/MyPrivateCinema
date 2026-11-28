@@ -49,9 +49,27 @@ class CimaClubParserTest {
         val embeds = CimaClubParser.embedSources("42009", true, 1, 1)
         assertEquals(7, embeds.size)
         assertEquals("https://embed.smashystream.com/playere.php?tmdb=42009&season=1&episode=1", embeds[0].url)
-        assertEquals("https://www.2embed.cc/embedtv/42009&s=1&e=1", embeds[1].url)
+        // v45: was ".../embedtv/42009&s=1&e=1" (no '?') - the '&'
+        // becomes part of the path and the server rejects it.
+        assertEquals("https://www.2embed.cc/embedtv/42009?s=1&e=1", embeds[1].url)
         assertEquals("https://vidlink.pro/tv/42009/1/1", embeds[2].url)
         assertEquals("https://vidsrc.to/embed/tv/42009/1/1", embeds[5].url)
+    }
+
+    // ---- v45: 2Embed data-src extraction (live fixtures 2026-11-28) ----
+    @Test fun twoEmbedDataSrcMovie() {
+        val src = CimaClubParser.twoEmbedDataSrc(text("twoembed_movie.html"))
+        assertEquals("https://streamsrcs.2embed.cc/swish?id=wkkitxki0iya&ref=mdrct", src)
+    }
+
+    @Test fun twoEmbedDataSrcTv() {
+        val src = CimaClubParser.twoEmbedDataSrc(text("twoembed_tv.html"))
+        assertEquals("https://vidsrc.buzz/embed/tv/1726/1/1", src)
+    }
+
+    @Test fun twoEmbedDataSrcMissingReturnsNull() {
+        assertNull(CimaClubParser.twoEmbedDataSrc("<html><body>no player</body></html>"))
+        assertNull(CimaClubParser.twoEmbedDataSrc(""))
     }
 
     // ---- URL round-trip: detail URL carries the metadata load() needs ----

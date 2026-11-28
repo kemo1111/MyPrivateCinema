@@ -172,4 +172,40 @@ class CimaNowWatchTest {
         assertFalse(CimaNowWatch.isDirectMedia("https://uqload.is/embed-abc.html"))
         assertFalse(CimaNowWatch.isDirectMedia("https://cimanow.upns.online/#xpgsbi"))
     }
+
+    // v45 fallback: wp-json -> post id -> core.php switch (no
+    // Turnstile token needed for switch itself).
+    @Test fun postSlugFromDetailUrl() {
+        assertEquals(
+            "فيلم-حليمو-اسطورة-الشواطئ-2017",
+            CimaNowWatch.postSlug("https://cimanow.cc/فيلم-حليمو-اسطورة-الشواطئ-2017/")
+        )
+        assertEquals(
+            "مسلسل-س-الحلقة-1",
+            CimaNowWatch.postSlug("https://cimanow.cc/selary/مسلسل-س-الحلقة-1")
+        )
+        assertNull(CimaNowWatch.postSlug("https://cimanow.cc/"))
+        assertNull(CimaNowWatch.postSlug(""))
+    }
+
+    @Test fun wpJsonUrlShape() {
+        assertEquals(
+            "https://cimanow.cc/wp-json/wp/v2/posts?slug=%D9%81%D9%8A%D9%84%D9%85-%D8%AD%D9%84%D9%8A%D9%85%D9%88-2017&per_page=1",
+            CimaNowWatch.wpJsonUrl("https://cimanow.cc", "فيلم-حليمو-2017")
+        )
+    }
+
+    @Test fun postIdFromWpJson() {
+        // Fixture shaped like a real /wp-json/wp/v2/posts response.
+        assertEquals("136125", CimaNowWatch.postIdFromWpJson(html("wp_posts.json")))
+        assertNull(CimaNowWatch.postIdFromWpJson("[]"))
+        assertNull(CimaNowWatch.postIdFromWpJson("{\"code\":\"rest_no_route\"}"))
+        assertNull(CimaNowWatch.postIdFromWpJson("<html><head><title>Just a moment...</title></head></html>"))
+    }
+
+    @Test fun knownServerIndices() {
+        assertEquals(6, CimaNowWatch.KNOWN_SERVER_INDICES.size)
+        assertEquals("00" to "Cima Now", CimaNowWatch.KNOWN_SERVER_INDICES[0])
+        assertEquals("12" to "Uqload", CimaNowWatch.KNOWN_SERVER_INDICES[5])
+    }
 }

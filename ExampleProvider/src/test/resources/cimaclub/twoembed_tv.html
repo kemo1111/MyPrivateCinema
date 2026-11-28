@@ -1,0 +1,232 @@
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer-when-downgrade">
+<title>SMart (1994) - 2Embed.cc Player</title>
+<link rel="shortcut icon" href="/images/favicon.png" type="image/x-icon" />
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css"> 
+<script src="https://ajax.googleapis.com/ajax/libs/jquery/3.6.3/jquery.min.js"></script>
+<script disable-devtool-auto src='https://cdn.jsdelivr.net/npm/disable-devtool@latest'></script>
+<script type="text/javascript">
+if (window === window.top) {
+  window.location.replace("https://www.2embed.skin/tv/1726?s=1&amp;e=1");
+}
+function go(loc) { document.getElementById('iframesrc').src = loc; }
+</script>
+<style type="text/css">
+body, html { margin: 0; padding: 0; height: 100%; overflow: hidden; }
+
+#content { position:absolute; left: 0; right: 0; bottom: 0; top: 0px; }
+
+.loading {
+  background-color:#000;
+  background-image:url('https://image.tmdb.org/t/p/original/xCBIFRwMZSk8WZ51nEDN0IigjDQ.jpg');
+  background-position: center center;
+  background-repeat: no-repeat;
+  background-size: cover; 
+  filter: blur(2px) brightness(60%);
+  position:absolute; top:0; bottom:0; right:0; left:0;
+}
+
+.dropbtn { background: none; color: #eee; border: none; cursor: pointer; opacity: 0.9; }
+.dropbtn:hover { opacity: 1; }
+
+.dropdown { position: relative; display: inline-block; z-index: 999; margin: 10px; transition: 1s; text-align: center; }
+.dropdown a { color: #fff; text-decoration: none; font-family: tahoma; }
+
+.dropdown-content {
+  display: none; position: absolute; min-width: 160px; overflow: auto; z-index: 1;
+  width: max-content; margin-top: -49px;
+}
+.dropdown-content a {
+  background: #222; color: #fff; padding: 16px; text-decoration: none; display: inline-block;
+  opacity: 0.9; margin-bottom: 2px; font-size: 14px;
+}
+.dropdown a:hover { opacity:1 }
+
+.show { display: block; margin-left: 58px; width:800px; text-align:left; }
+
+.playicon {
+  background:url(/images/play-rings.svg) center / 200px no-repeat;
+  width: 200px; height: 200px; position: absolute; left: 50%; top: 52%;
+  transform: translate(-50%, -50%); z-index:2;
+}
+body { background:#000 url(/images/loading.gif) center / 500px no-repeat; }
+.breath { animation: breathing 1s ease-out infinite; border-radius: 2px; text-align:center; background:#000; padding-top:3px; }
+
+@keyframes breathing {
+  0% { transform: scale(0.9); }
+  25%{ transform: scale(1); }
+  60%{ transform: scale(0.9); }
+  100%{transform: scale(0.9); }
+}
+
+
+
+/* --- Sandbox error overlay --- */
+#sbxErr{
+  position:absolute; inset:0; display:none;
+  align-items:center; justify-content:center; text-align:center;
+  background:rgba(10,10,12,.88); color:#fff; z-index:99999; padding:20px;
+  font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;
+}
+#sbxErr h4{ margin:0 0 10px; font-size:clamp(18px,6vw,28px); }
+#sbxErr p{ margin:0; opacity:.92; font-size:clamp(14px,4.5vw,18px); }
+
+</style>
+</head>
+<body>
+
+<div class="dropdown" style="display:none;">
+  <div class="breath">
+    <a href="https://adplox.com/" target="_blank"><span style="font-size:10px;">Servers</span></a>
+    <button onclick="myFunction()" class="dropbtn" title="Streaming Servers" style="display:block;"><i class="dropbtn fa fa-bars" style="font-size:40px;"></i></button>
+  </div> 
+  <div id="myDropdown" class="dropdown-content"> 
+   
+    <a href="javascript:void();" onclick="go('https://vidsrc.buzz/embed/tv/1726/1/1')"><i class="fa fa-play"></i> &nbsp;Vsrc</a>    
+    <a href="javascript:void();" onclick="go('https://videm.buzz/embed/tv/1726/1/1')"><i class="fa fa-play"></i> &nbsp;Videm</a>  
+    <a href="javascript:void();" onclick="go('https://streamsrcs.2embed.cc/vcr-tv?tmdb=1726&s=1&e=1')"><i class="fa fa-play"></i> &nbsp;Vcr</a>
+  </div>
+</div>
+<div id="content">
+<div style="position:absolute;top:90px;left:10px;" title="Embed Video">
+  <button onclick="cpFunction()" style="background:none;border:none;cursor:pointer;"><img src="/images/share-button.svg" style="width:30px;"></button>   
+  <div style="display:none;">
+    <input id="cptxt" type='text' value='<iframe src="https://www.2embed.cc/embedtv/tt0217959&s=1&e=1" width="100%" height="100%" frameborder="0" scrolling="no" allowfullscreen="true"></iframe>'>
+  </div>      
+</div>
+  
+<div id="bgImage" class="loading" style="display:block;"></div>
+<div onclick="bgImage();" class="playbtnx" style="position:absolute;top:35%;width:100%;text-align:center;cursor:pointer;">
+  <img src="/images/play4.png" alt="play icon" style="width:4.5em;"><br>
+  <h4 style="color:#fff;font-family:verdana;font-weight:normal;text-shadow:0px 0px 10px #000;">
+    SMart (1994) (S01E01)
+  </h4>
+</div>
+<script src="https://tagivi.com/1/82896b2332b74dfc6fec71bfcd31cba6"></script>
+    <iframe id="iframesrc" src="about:blank" data-src="https://vidsrc.buzz/embed/tv/1726/1/1" width="100%" height="100%" scrolling="no" frameborder="0" allowFullScreen="true" webkitallowfullscreen="true" mozallowfullscreen="true"></iframe>
+ 
+
+
+
+<!-- Sandbox error overlay -->
+<div id="sbxErr">
+  <div>
+    <h4>Sandbox not allowed</h4>
+    <p>Remove <code style="background:#1e1f22;padding:.08em .45em;border-radius:.35em;">sandbox</code> from the iframe to play.</p>
+  </div>
+</div>
+
+</div>
+
+<img src="https://whos.amung.us/widget/2embedtv/" style="display:none;">
+<img src="https://whos.amung.us/widget/pcstream/" style="display:none;">
+
+<script>
+function cpFunction() {
+  var copyText = document.getElementById("cptxt");
+  copyText.select();
+  copyText.setSelectionRange(0, 99999);
+  navigator.clipboard.writeText(copyText.value);
+  alert("Copied the text: " + copyText.value);
+}
+/////////////////////////////////////////
+$(".playbtnx").click(function(){
+  var iframe = $("#iframesrc");
+  iframe.attr("src", iframe.data("src"));
+  $(".dropdown").show();
+});
+//////////////////////////
+function bgImage() {
+  var x = document.getElementById("bgImage");
+  if (x.style.display === "none") {
+    x.style.display = "block";
+  } else {
+    document.getElementById("bgImage").remove();
+    $(".playbtnx").hide();
+  }
+}
+/////////////////////////////////
+function myFunction() {
+  document.getElementById("myDropdown").classList.toggle("show");
+}
+window.onclick = function(event) {
+  if (!event.target.matches('.dropbtn')) {
+    var dropdowns = document.getElementsByClassName("dropdown-content");
+    var i;
+    for (i = 0; i < dropdowns.length; i++) {
+      var openDropdown = dropdowns[i];
+      if (openDropdown.classList.contains('show')) {
+        openDropdown.classList.remove('show');
+      }
+    }
+  }
+}
+</script>
+<script>
+function isReallySandboxed() {
+  try {
+    if (window.top === window.self) return false;
+  } catch (e) {
+    return false;
+  }
+
+  try {
+    var fe = window.frameElement;
+    if (fe && fe.hasAttribute && fe.hasAttribute('sandbox')) {
+      return true;
+    }
+  } catch (e) {}
+
+  try {
+    if (String(window.location.origin).toLowerCase() === "null") {
+      return true;
+    }
+  } catch (e) {}
+
+  try {
+    var dd = document.domain;
+    document.domain = dd;
+  } catch (e) {
+    return true;
+  }
+
+  return false;
+}
+
+(function(){
+  var sbxErr = document.getElementById('sbxErr');
+  var playEl = document.querySelector('.playbtnx');
+
+  if (!playEl) return;
+
+  playEl.addEventListener('click', function(e){
+    if (isReallySandboxed()) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      e.stopPropagation();
+      if (sbxErr) sbxErr.style.display = 'flex';
+      return false;
+    }
+  }, true);
+})();
+</script>
+<script>
+(function(){
+  var r = document.referrer || '';
+  try {
+    if (navigator.sendBeacon) {
+      var d = new URLSearchParams();
+      d.append('r', r);
+      navigator.sendBeacon('/refcheck.php?ingest=1', d);
+    } else {
+      new Image().src = '/refcheck.php?ingest=1&r=' + encodeURIComponent(r) + '&t=' + Date.now();
+    }
+  } catch(e){}
+})();
+</script>
+</body>
+</html>
