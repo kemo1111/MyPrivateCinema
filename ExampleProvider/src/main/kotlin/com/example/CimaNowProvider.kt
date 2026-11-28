@@ -1,0 +1,251 @@
+package com.example
+
+import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.utils.*
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
+
+class CimaNowProvider : MainAPI() {
+    // Verified live 2026-11-28: cimanow.cc is the live domain (the
+    // site's own Facebook page CimaNowVOD links it, search engines
+    // crawl it daily, and the in-app fetcher reads it). Aliases
+    // cimanow.cam / .tv / .net all 301-redirect to it; cimanow.live
+    // redirects elsewhere (not the site); cimanow.com is unreliable;
+    // cimanow.movnet.site does not answer. The site sits behind
+    // Cloudflare and serves a custom "ستوب! المخرج عايز كدة" block
+    // page to datacenter/VPN IPs, so requests from a phone in Egypt
+    // pass while this dev VM is blocked - the provider is defensive
+    // about that (empty rows, never a crash).
+    override var mainUrl = "https://cimanow.cc"
+    override var name = "Cima Now"
+    override val hasMainPage = true
+    override var lang = "ar"
+    override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
+
+    // The catalog lives at /home/ and /الاحدث/ and /category/<slug>/
+    // (the / landing page is a marketing page). Rows are the live
+    // sections verified on the site; /الاحدث/ paginates as
+    // /الاحدث/page/N/ and categories as /category/<slug>/page/N/.
+    override val mainPage = mainPageOf(
+        "$mainUrl/الاحدث/" to "الأحدث",
+        "$mainUrl/category/افلام-اجنبية/" to "أفلام أجنبية",
+        "$mainUrl/category/مسلسلات-اجنبية/" to "مسلسلات أجنبية",
+        "$mainUrl/category/افلام-عربية/" to "أفلام عربية",
+        "$mainUrl/category/مسلسلات-عربية/" to "مسلسلات عربية",
+        "$mainUrl/category/افلام-هندية/" to "أفلام هندية",
+        "$mainUrl/category/افلام-تركية/" to "أفلام تركية",
+        "$mainUrl/category/مسلسلات-تركية/" to "مسلسلات تركية",
+        "$mainUrl/category/افلام-نتفليكس/" to "أفلام نتفليكس",
+        "$mainUrl/category/افلام-مارفل/" to "أفلام مارفل",
+        "$mainUrl/category/رمضان/" to "رمضان",
+        "$mainUrl/category/اطفال/" to "أطفال",
+        "$mainUrl/category/برامج-تلفزيونية/" to "برامج تلفزيونية"
+    )
+
+    private fun rowUrl(row: String, page: Int): String {
+        val base = when (row) {
+            "الأحدث" -> "$mainUrl/الاحدث/"
+            "أفلام أجنبية" -> "$mainUrl/category/افلام-اجنبية/"
+            "مسلسلات أجنبية" -> "$mainUrl/category/مسلسلات-اجنبية/"
+            "أفلام عربية" -> "$mainUrl/category/افلام-عربية/"
+            "مسلسلات عربية" -> "$mainUrl/category/مسلسلات-عربية/"
+            "أفلام هندية" -> "$mainUrl/category/افلام-هندية/"
+            "أفلام تركية" -> "$mainUrl/category/افلام-تركية/"
+            "مسلسلات تركية" -> "$mainUrl/category/مسلسلات-تركية/"
+            "أفلام نتفليكس" -> "$mainUrl/category/افلام-نتفليكس/"
+            "أفلام مارفل" -> "$mainUrl/category/افلام-مارفل/"
+            "رمضان" -> "$mainUrl/category/رمضان/"
+            "أطفال" -> "$mainUrl/category/اطفال/"
+            "برامج تلفزيونية" -> "$mainUrl/category/برامج-تلفزيونية/"
+            else -> "$mainUrl/الاحدث/"
+        }
+        return if (page > 1) "${base}page/$page/" else base
+    }
+
+    private fun Element.toSearchResult(): SearchResponse? {
+        val c = CimaNowParser.card(this) ?: return null
+        return when (c.type) {
+            CimaNowParser.Kind.SERIES -> newTvSeriesSearchResponse(c.title, c.url, TvType.TvSeries) {
+                this.posterUrl = c.poster
+                this.year = c.year
+            }
+            else -> newMovieSearchResponse(c.title, c.url, TvType.Movie) {
+                this.posterUrl = c.poster
+                this.year = c.year
+            }
+        }
+    }
+
+    private fun parseListing(doc: Document, page: Int): Pair<List<SearchResponse>, Boolean> {
+        return try {
+            val items = CimaNowParser.cards(doc)
+                .mapNotNull { c ->
+                    when (c.type) {
+                        CimaNowParser.Kind.SERIES -> newTvSeriesSearchResponse(c.title, c.url, TvType.TvSeries) {
+                            this.posterUrl = c.poster
+                            this.year = c.year
+                        }
+                        else -> newMovieSearchResponse(c.title, c.url, TvType.Movie) {
+                            this.posterUrl = c.poster
+                            this.year = c.year
+                        }
+                    }
+                }.distinctBy { it.url }
+            items to CimaNowParser.hasNext(doc, page)
+        } catch (_: Exception) {
+            emptyList<SearchResponse>() to false
+        }
+    }
+
+    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        val (items, hasNext) = try {
+            parseListing(app.get(rowUrl(request.name, page), timeout = 15L).document, page)
+        } catch (_: Exception) {
+            emptyList<SearchResponse>() to false
+        }
+        return newHomePageResponse(request.name, items, hasNext)
+    }
+
+    // Site search is /?s=<query> (the header form GETs to the site
+    // root with input name "s"). Verified live: /?s=حليمو returns
+    // the search page titled with the query.
+    override suspend fun search(query: String, page: Int): SearchResponseList? {
+        return try {
+            val q = query.trim().replace(" ", "%20")
+            val url = if (page > 1) "$mainUrl/?s=$q&paged=$page" else "$mainUrl/?s=$q"
+            val (items, hasNext) = parseListing(app.get(url, timeout = 15L).document, page)
+            newSearchResponseList(items, hasNext)
+        } catch (_: Exception) {
+            newSearchResponseList(emptyList(), false)
+        }
+    }
+
+    override suspend fun search(query: String): List<SearchResponse> =
+        try {
+            search(query, 1)?.items.orEmpty()
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+    override suspend fun load(url: String): LoadResponse {
+        return try {
+            val doc = app.get(url, timeout = 15L).document
+            val d = CimaNowParser.detail(doc, url)
+            if (d.isSeries || d.episodes.isNotEmpty()) {
+                val episodes = d.episodes.map { e ->
+                    newEpisode(e.url) {
+                        this.name = e.name
+                        this.episode = e.number
+                    }
+                }
+                newTvSeriesLoadResponse(d.title, url, TvType.TvSeries, episodes) {
+                    this.posterUrl = d.poster
+                    this.plot = d.plot
+                    this.year = d.year
+                }
+            } else {
+                newMovieLoadResponse(d.title, url, TvType.Movie, url) {
+                    this.posterUrl = d.poster
+                    this.plot = d.plot
+                    this.year = d.year
+                }
+            }
+        } catch (_: Exception) {
+            newMovieLoadResponse("Cima Now - تعذر تحميل الصفحة", url, TvType.Movie, url)
+        }
+    }
+
+    /** One embed URL, resolved to playable links. Direct media
+     * files are played as-is; everything else goes through
+     * loadExtractor. Isolated: one failing embed never takes the
+     * others down. */
+    private suspend fun resolveEmbed(
+        embedUrl: String,
+        referer: String,
+        name: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        return try {
+            if (CimaNowWatch.isDirectMedia(embedUrl)) {
+                val type = if (embedUrl.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                callback(
+                    newExtractorLink("Cima Now", name, embedUrl, type) {
+                        this.referer = referer
+                        this.quality = Qualities.Unknown.value
+                    }
+                )
+                true
+            } else {
+                loadExtractor(embedUrl, referer, subtitleCallback, callback)
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    // Watch flow (see CimaNowWatch for the full documented chain):
+    // the detail page's watch button is a freex shortlink, and the
+    // real watch page is encrypted and gated by a Cloudflare
+    // Turnstile captcha that only a real browser can solve. So the
+    // provider tries the direct path: fetch <detail-url>watching/
+    // with the detail page as Referer; if the server answers with
+    // an encrypted watch page (instead of a redirect to /home/ or
+    // the block page), decrypt it, read the <ul id="watch"> server
+    // list, and resolve every server through core.php?action=switch
+    // (which returns one <iframe> per server). When the gate blocks
+    // the direct fetch - the normal case today - this returns false
+    // instead of fake links; browsing/search/detail still work.
+    // A WebView surf (open the watch page, let the user solve the
+    // captcha, read the stream off the network) is the only way to
+    // play when the gate is up, and it is out of scope for this
+    // plain MainAPI provider - see README.
+    override suspend fun loadLinks(
+        data: String,
+        isCasting: Boolean,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val watchingUrl = CimaNowWatch.watchingUrl(data)
+        val rawHtml = try {
+            // The gate redirects blocked requests to /home/; that
+            // page is not an encrypted watch page, so decrypting it
+            // returns null and we fail gracefully below.
+            app.get(watchingUrl, headers = mapOf("Referer" to data), timeout = 20L).text
+        } catch (_: Exception) {
+            return false
+        }
+        val decrypted = try {
+            CimaNowWatch.decryptWatchPage(rawHtml)
+        } catch (_: Exception) {
+            null
+        } ?: return false
+        val servers = try {
+            CimaNowWatch.servers(decrypted)
+        } catch (_: Exception) {
+            emptyList()
+        }
+        if (servers.isEmpty()) return false
+        var found = false
+        // The page's own selected embed, if present, is free.
+        try {
+            CimaNowWatch.defaultEmbed(decrypted)?.let { embed ->
+                if (resolveEmbed(embed, watchingUrl, "Cima Now", subtitleCallback, callback)) found = true
+            }
+        } catch (_: Exception) {
+        }
+        servers.amap { server ->
+            try {
+                val switchHtml = app.get(
+                    CimaNowWatch.switchUrl(mainUrl, server),
+                    headers = mapOf("Referer" to watchingUrl),
+                    timeout = 15L
+                ).text
+                val embed = CimaNowWatch.iframeFromSwitch(switchHtml) ?: return@amap
+                if (resolveEmbed(embed, watchingUrl, server.name, subtitleCallback, callback)) found = true
+            } catch (_: Exception) {
+            }
+        }
+        return found
+    }
+}
