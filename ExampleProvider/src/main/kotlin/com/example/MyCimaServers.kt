@@ -43,6 +43,27 @@ import java.util.Base64
  *
  * This object is pure string parsing (no network, unit-testable). The
  * provider does the fetching and calls back with ExtractorLinks.
+ *
+ * v44 (2026-11-28): the v41 unpacker itself is proven correct - it was
+ * compiled with kotlinc 2.2.20 and run against FRESH live okstream
+ * pages (Ebenezer + a series episode) and extracts the m3u8 every
+ * time. But in real Cloudstream the okstream source still did not
+ * appear (screenshot 19:59: only "edn auto" + greyed download).
+ * The failure is in the FETCH inside Cloudstream, not the parsing:
+ * okstream answers the full 9,415-byte page only with NO Referer and
+ * a 38-byte "Video embed restricted" page to ANY Referer, and
+ * Cloudstream's HTTP stack (NiceHttp) adds a CacheInterceptor to
+ * every request that rewrites responses as cacheable, on top of a
+ * 50 MiB OkHttp cache - so one restricted (or challenged) fetch can
+ * be served again as a stale cached page. v44 therefore fetches the
+ * embed with Cache-Control: no-cache + browser headers and retries
+ * up to 3 times before falling back to loadExtractor. See
+ * OKSTREAM_EMBED_HEADERS / isOkstreamRestricted below.
+ *
+ * (v44, not v42/v43: those versions were taken by the Cima Club and
+ * Cima Now providers, pushed in parallel while this fix was in
+ * progress. This fix is built on master at v43 + only the MyCima
+ * files below are changed.)
  */
 object MyCimaServers {
     data class EdnLink(val quality: Int, val label: String, val url: String)
@@ -257,5 +278,39 @@ object MyCimaServers {
         if (fromSources != null && fromSources.startsWith("http")) return fromSources
         return Regex("""https?://[^\s"\\]+\.(?:m3u8|mp4)(?:[?#][^\s"\\]*)?""")
             .find(unpacked)?.value
+    }
+
+    /** v44: how many times the provider fetches an okstream embed page
+     * before giving up and falling back to loadExtractor. */
+    const val OKSTREAM_FETCH_ATTEMPTS = 3
+
+    /** v44: headers for the okstream embed fetch. Deliberately NO
+     * Referer (okstream answers "Video embed restricted" to ANY
+     * Referer). Cache-Control: no-cache forces OkHttp to go to the
+     * network instead of serving a stale cached page - NiceHttp adds
+     * a CacheInterceptor to every request that rewrites responses as
+     * cacheable, so a single restricted/challenged fetch could
+     * otherwise be replayed from the 50 MiB cache forever. The
+     * Sec-Fetch-* headers make the request look like a real iframe
+     * embed load, which lowers the odds of a Cloudflare challenge
+     * page instead of the player. */
+    val OKSTREAM_EMBED_HEADERS: Map<String, String> = mapOf(
+        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language" to "en-US,en;q=0.9",
+        "Sec-Fetch-Dest" to "iframe",
+        "Sec-Fetch-Mode" to "navigate",
+        "Sec-Fetch-Site" to "cross-site",
+        "Cache-Control" to "no-cache"
+    )
+
+    /** v44: true when an okstream embed fetch did NOT return a usable
+     * player page - the 38-byte "Video embed restricted" page, a
+     * Cloudflare challenge, an empty/error body, or any page without
+     * the packed JWPlayer block. Callers retry while this is true. */
+    fun isOkstreamRestricted(html: String): Boolean {
+        if (html.isBlank() || html.length < 500) return true
+        if (html.contains("Video embed restricted")) return true
+        if (html.contains("cf-turnstile") || html.contains("Attention Required")) return true
+        return !html.contains("eval(function(p,a,c,k,e,d)")
     }
 }

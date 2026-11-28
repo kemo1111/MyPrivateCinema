@@ -2,6 +2,7 @@ package com.example
 
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
+import kotlinx.coroutines.delay
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
@@ -330,25 +331,51 @@ class MyCimaProvider : MainAPI() {
      * (app.get without headers sends none - and okstream answers
      * "Video embed restricted" to ANY Referer, so never add one),
      * unpack the packed JWPlayer JS and play its sources file
-     * directly. Falls back to loadExtractor (also with null referer)
-     * when the page is restricted or has no packed block. The
-     * ExtractorLink deliberately sets NO referer either: the m3u8
-     * was verified to answer 200 with no Referer. */
+     * directly.
+     *
+     * v44: v41 did ONE bare fetch and fell back to loadExtractor on
+     * any failure - and in real Cloudstream the source still did not
+     * appear (screenshot 19:59), even though the v41 unpacker was
+     * proven correct by compiling it and running it on fresh live
+     * pages. The fetch itself is the fragile part: okstream answers
+     * a 38-byte restricted page to any Referer, Cloudflare may
+     * challenge the phone's IP/UA, and NiceHttp's CacheInterceptor
+     * rewrites every response as cacheable on top of a 50 MiB OkHttp
+     * cache, so one bad fetch can be replayed as a stale cached page.
+     * So now: fetch with browser headers + Cache-Control: no-cache
+     * (forces a real network fetch, never a stale cached page) and
+     * retry up to 3 times when the page comes back restricted or
+     * unpackable. Only after all attempts fail do we fall back to
+     * loadExtractor (also with null referer). The ExtractorLink
+     * deliberately sets NO referer either: the m3u8 was verified to
+     * answer 200 with no Referer (master playlist, media playlist
+     * and .ts segments alike). */
     private suspend fun resolveOkstream(
         embedUrl: String,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val html = try {
-            app.get(embedUrl, timeout = 15L).text
-        } catch (_: Exception) {
-            return loadExtractor(embedUrl, null, subtitleCallback, callback)
+        var html: String? = null
+        for (attempt in 0 until MyCimaServers.OKSTREAM_FETCH_ATTEMPTS) {
+            html = try {
+                app.get(
+                    embedUrl,
+                    headers = MyCimaServers.OKSTREAM_EMBED_HEADERS,
+                    timeout = 20L
+                ).text
+            } catch (_: Exception) {
+                null
+            }
+            val page = html
+            if (page != null && !MyCimaServers.isOkstreamRestricted(page)) break
+            if (attempt + 1 < MyCimaServers.OKSTREAM_FETCH_ATTEMPTS) delay(700)
         }
-        if (html.length < 100 || html.contains("Video embed restricted")) {
+        val page = html
+        if (page == null || MyCimaServers.isOkstreamRestricted(page)) {
             return loadExtractor(embedUrl, null, subtitleCallback, callback)
         }
         val unpacked = try {
-            MyCimaServers.unpackPackedJs(html)
+            MyCimaServers.unpackPackedJs(page)
         } catch (_: Exception) {
             null
         }

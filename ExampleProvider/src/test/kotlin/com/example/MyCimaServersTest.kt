@@ -145,4 +145,54 @@ class MyCimaServersTest {
         assertNull(MyCimaServers.unpackPackedJs(doc("okstream_restricted.html")))
         assertNull(MyCimaServers.okstreamMediaUrl("jwplayer(\"vplayer\").setup({sources:[]})"))
     }
+
+    // v44: fresh live fixtures, 2026-11-28 evening. The episode embed
+    // (Romelia Senki ep 9, okstream embed-kuem22xw4z1q) proves the
+    // unpacker still works on a different embed id with a fresh token.
+    @Test fun episodeVidoneDecodesAndUnpacks() {
+        val epVidone = "https://mycima-my.com?vidoneplayer=aHR0cHM6Ly9va3N0cmVhbS5vbmxpbmUvZW1iZWQta3VlbTIyeHc0ejFxLmh0bWw"
+        assertEquals(
+            "https://okstream.online/embed-kuem22xw4z1q.html",
+            MyCimaServers.vidoneTarget(epVidone)
+        )
+        val unpacked = MyCimaServers.unpackPackedJs(doc("okstream_episode.html"))
+        assertNotNull(unpacked)
+        val url = MyCimaServers.okstreamMediaUrl(unpacked!!)
+        assertNotNull(url)
+        assertTrue(url!!.contains(".cloudcdn.casa/hls2/"))
+        assertTrue(url.contains("master.m3u8"))
+        assertTrue(url.contains("kuem22xw4z1q_o"))
+    }
+
+    // v44: a film with edn only (no vidone) yields exactly 1 edn link,
+    // never a faked okstream link. Live value: "الكلام على ايه اول ليلة".
+    @Test fun movie2EdnOnlySingleLink() {
+        val html = """<script>const videoUrl = "https://ednlink.cddn.space/watch/%D9%81%D9%8A%D9%84%D9%85-%D8%A7%D9%84%D9%83%D9%84%D8%A7%D9%85-%D8%B9%D9%84%D9%8A-%D8%A7%D9%8A%D8%A9-mycima-cx.mp4";</script>"""
+        val links = MyCimaServers.artLinks(html)
+        assertEquals(1, links.size)
+        assertEquals(
+            "https://ednlink.cddn.space/watch/%D9%81%D9%8A%D9%84%D9%85-%D8%A7%D9%84%D9%83%D9%84%D8%A7%D9%85-%D8%B9%D9%84%D9%8A-%D8%A7%D9%8A%D8%A9-mycima-cx.mp4",
+            links[0].url
+        )
+    }
+
+    // v44: restricted-page detection that drives the retry loop.
+    @Test fun okstreamRestrictedDetection() {
+        assertTrue(MyCimaServers.isOkstreamRestricted(""))
+        assertTrue(MyCimaServers.isOkstreamRestricted(doc("okstream_restricted.html")))
+        assertTrue(MyCimaServers.isOkstreamRestricted("<html><body>no player here</body></html>"))
+        assertTrue(MyCimaServers.isOkstreamRestricted("Video embed restricted for this domain"))
+        assertFalse(MyCimaServers.isOkstreamRestricted(doc("okstream_packed.html")))
+        assertFalse(MyCimaServers.isOkstreamRestricted(doc("okstream_episode.html")))
+    }
+
+    // v44: the embed fetch headers must never carry a Referer (any
+    // Referer gets the 38-byte restricted page) and must force a
+    // network fetch past OkHttp's cache.
+    @Test fun okstreamEmbedHeadersHaveNoReferer() {
+        val headers = MyCimaServers.OKSTREAM_EMBED_HEADERS
+        assertFalse(headers.keys.any { it.equals("Referer", ignoreCase = true) })
+        assertEquals("no-cache", headers["Cache-Control"])
+        assertEquals(3, MyCimaServers.OKSTREAM_FETCH_ATTEMPTS)
+    }
 }
