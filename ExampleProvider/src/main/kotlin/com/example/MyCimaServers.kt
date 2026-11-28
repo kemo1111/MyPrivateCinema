@@ -284,6 +284,9 @@ object MyCimaServers {
      * before giving up and falling back to loadExtractor. */
     const val OKSTREAM_FETCH_ATTEMPTS = 3
 
+    /** v46: مهلة كل محاولة من محاولات okstream (المتوازية الآن). */
+    const val OKSTREAM_ATTEMPT_TIMEOUT = 12L
+
     /** v44: headers for the okstream embed fetch. Deliberately NO
      * Referer (okstream answers "Video embed restricted" to ANY
      * Referer). Cache-Control: no-cache forces OkHttp to go to the

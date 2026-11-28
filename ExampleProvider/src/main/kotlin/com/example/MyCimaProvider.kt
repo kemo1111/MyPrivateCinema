@@ -2,7 +2,9 @@ package com.example
 
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
@@ -349,35 +351,48 @@ class MyCimaProvider : MainAPI() {
      * loadExtractor (also with null referer). The ExtractorLink
      * deliberately sets NO referer either: the m3u8 was verified to
      * answer 200 with no Referer (master playlist, media playlist
-     * and .ts segments alike). */
+     * and .ts segments alike).
+     *
+     * v46: the 3 attempts now run IN PARALLEL (async/awaitAll) with
+     * different header fingerprints, and the first usable page wins.
+     * Sequential attempts could burn ~20s on one slow/challenged
+     * fetch + 700ms delay before the next even started, blowing
+     * Cloudstream's internal loadLinks timeout while the other
+     * servers had already succeeded. Parallelism cuts that to about
+     * the time of one fetch, and gives every fingerprint an equal
+     * chance instead of a fixed order. Each attempt has an explicit
+     * 12s timeout so one slow attempt cannot hang the rest. */
     private suspend fun resolveOkstream(
         embedUrl: String,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        var html: String? = null
-        for (attempt in 0 until MyCimaServers.OKSTREAM_FETCH_ATTEMPTS) {
-            // v45: attempt 0 uses the full browser headers; later
-            // attempts use the minimal set (no Sec-Fetch-*), so a
-            // network that challenges one fingerprint may pass the
-            // other. Both sets send NO Referer.
-            val headers = if (attempt == 0) MyCimaServers.OKSTREAM_EMBED_HEADERS
-                else MyCimaServers.OKSTREAM_MINIMAL_HEADERS
-            html = try {
-                app.get(
-                    embedUrl,
-                    headers = headers,
-                    timeout = 20L
-                ).text
-            } catch (_: Exception) {
-                null
+        // v46: المحاولات الثلاث تعمل الآن بالتوازي (ببصمات ترويسات
+        // مختلفة)، وأول صفحة صالحة تفوز. v44/v45 كانا يعملانها
+        // بالتتابع: على شبكة بطيئة/متحدّية قد تحرق محاولة واحدة سيئة
+        // 20 ثانية + 700ms قبل أن تبدأ التالية، فيتجاوز حلّ okstream
+        // كله مهلة Cloudstream بينما السيرفرات الأخرى نجحت أصلاً.
+        // التوازي يختصر ذلك إلى زمن جلبة واحدة تقريباً، ويعطي كل بصمة
+        // فرصة متساوية بدلاً من ترتيب ثابت.
+        val pages = try {
+            coroutineScope {
+                (0 until MyCimaServers.OKSTREAM_FETCH_ATTEMPTS).map { attempt ->
+                    async {
+                        try {
+                            val headers = if (attempt == 0) MyCimaServers.OKSTREAM_EMBED_HEADERS
+                                else MyCimaServers.OKSTREAM_MINIMAL_HEADERS
+                            app.get(embedUrl, headers = headers, timeout = MyCimaServers.OKSTREAM_ATTEMPT_TIMEOUT).text
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                }.awaitAll()
             }
-            val page = html
-            if (page != null && !MyCimaServers.isOkstreamRestricted(page)) break
-            if (attempt + 1 < MyCimaServers.OKSTREAM_FETCH_ATTEMPTS) delay(700)
+        } catch (_: Exception) {
+            emptyList<String?>()
         }
-        val page = html
-        if (page == null || MyCimaServers.isOkstreamRestricted(page)) {
+        val page = pages.firstOrNull { it != null && !MyCimaServers.isOkstreamRestricted(it) }
+        if (page == null) {
             return loadExtractor(embedUrl, null, subtitleCallback, callback)
         }
         val unpacked = try {
@@ -385,7 +400,10 @@ class MyCimaProvider : MainAPI() {
         } catch (_: Exception) {
             null
         }
+        // v46: بعض نسخ okstream تحمل مصادر غير مشفّرة؛ جرّب الصفحة
+        // الخام أيضاً عندما لا توجد كتلة مشفّرة لفكّها.
         val media = unpacked?.let { MyCimaServers.okstreamMediaUrl(it) }
+            ?: MyCimaServers.okstreamMediaUrl(page)
         if (media == null) {
             return loadExtractor(embedUrl, null, subtitleCallback, callback)
         }
