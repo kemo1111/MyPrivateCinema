@@ -12,7 +12,7 @@ class MyCimaParserTest {
         assertEquals(3, cards.size)
         cards.forEach {
             assertEquals(MyCimaParser.Kind.MOVIE, it.type)
-            assertTrue(it.url.startsWith("https://wecimas.live/movies/"))
+            assertTrue(it.url.startsWith("https://mycima.house/"))
             assertNotNull(it.poster)
             assertTrue(it.title.isNotBlank())
         }
@@ -40,7 +40,7 @@ class MyCimaParserTest {
         val d = MyCimaParser.detail(doc("series.html"))
         assertEquals(5, d.episodes.size)
         assertEquals(listOf(1, 2, 3, 4, 5), d.episodes.map { it.number })
-        assertTrue(d.episodes.all { it.url.contains("/episodes/") })
+        assertTrue(d.episodes.all { it.url.startsWith("https://mycima.house/") })
     }
 
     @Test fun emptyPageGivesNothing() {

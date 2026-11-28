@@ -1,6 +1,11 @@
 package com.example
 
-/** The 23 genre pages of wecimas.live. Reached through search because they are not home rows. */
+/**
+ * The 23 genre labels. mycima.house has no /genres/<slug>/ pages (404 as of
+ * 2026-11-28), so the provider searches the site for the exact genre label
+ * instead of opening a genre page. Genres are reached through search because
+ * they are not home rows.
+ */
 object MyCimaGenres {
     data class Genre(val slug: String, val label: String)
 
@@ -32,7 +37,7 @@ object MyCimaGenres {
 
     private fun norm(s: String) = s.trim().lowercase()
         .replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا')
-        .replace('ى', 'ي').replace('ة', 'ه').replace(Regex("\\s+"), " ")
+        .replace('ى', 'ي').replace('ة', 'ه').replace(Regex("""\s+"""), " ")
 
     fun match(query: String): Genre? {
         var q = norm(query)

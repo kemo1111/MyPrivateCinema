@@ -5,7 +5,14 @@ import com.lagradost.cloudstream3.utils.*
 import org.jsoup.nodes.Element
 
 class MyCimaProvider : MainAPI() {
-    override var mainUrl = "https://wecimas.live"
+    // 2026-11-28: wecimas.live now redirects every path to maycima.co (a
+    // different Melody template), so its Grid--WecimaPosts cards are gone
+    // and home/search/detail all came back empty in the app. mycima.house
+    // serves the same Wecima theme and was verified live on 2026-11-28:
+    // /movies/ and /series/ return distinct listings, /search/<q> returns
+    // results, detail pages keep Title--Content--Single-begin and
+    // EpisodesList, servers are li[data-watch].
+    override var mainUrl = "https://mycima.house"
     override var name = "MyCima Kemo"
     override val hasMainPage = true
     override var lang = "ar"
@@ -15,7 +22,7 @@ class MyCimaProvider : MainAPI() {
     // Every genre stays reachable by typing its exact name in search (see MyCimaGenres).
     override val mainPage = mainPageOf(
         "$mainUrl/movies/" to "أفلام",
-        "$mainUrl/tvshows/" to "مسلسلات"
+        "$mainUrl/series/" to "مسلسلات"
     )
 
     private fun Element.toSearchResult(): SearchResponse? {
@@ -34,15 +41,21 @@ class MyCimaProvider : MainAPI() {
         }
     }
 
-    // wecimas.live builds each listing page in 1.5-3s and gets much slower when many are requested
-    // at once, while the home screen asks for every row together. ListingLoader limits that to 3 at a
-    // time, retries once, never throws, bounds the whole call and caches only larger good pages.
+    // mycima.house builds each listing page in 0.5-2s; the home screen asks
+    // for every row together. ListingLoader limits that to 3 at a time,
+    // retries once, never throws, bounds the whole call and caches only larger good pages.
     private companion object {
         val listings = ListingLoader<SearchResponse>()
     }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val pageUrl = if (page > 1) "${request.data.trimEnd('/')}/page/$page/" else request.data
+        // /movies/ paginates as /movies/page/N/, but /series/ paginates as
+        // /series/?offset=N (its /page/N/ URLs all render page 1).
+        // /tvshows/ does not exist on this host (404).
+        val pageUrl = if (page > 1) {
+            if (request.data.contains("/series/")) "$mainUrl/series/?offset=$page"
+            else "${request.data.trimEnd('/')}/page/$page/"
+        } else request.data
         val home = listings.load(pageUrl) {
             app.get(pageUrl, timeout = 20L).document
                 .select(MyCimaParser.CARD)
@@ -58,15 +71,13 @@ class MyCimaProvider : MainAPI() {
         return items to MyCimaParser.hasNext(doc)
     }
 
-    // Exact genre name (or "تصنيف <name>") lists that genre page by page; anything else is normal site search.
+    // Exact genre name (or "تصنيف <name>") searches by that genre label:
+    // mycima.house has no /genres/<slug>/ pages (404), so a genre is just a
+    // normal site search for its label. Anything else is normal site search.
     override suspend fun search(query: String, page: Int): SearchResponseList? {
         val genre = MyCimaGenres.match(query)
-        val url = if (genre != null) {
-            if (page > 1) "$mainUrl/genres/${genre.slug}/page/$page/" else "$mainUrl/genres/${genre.slug}/"
-        } else {
-            val q = query.trim().replace(" ", "%20")
-            if (page > 1) "$mainUrl/search/$q/page/$page/" else "$mainUrl/search/$q"
-        }
+        val q = (genre?.label ?: query).trim().replace(" ", "%20")
+        val url = if (page > 1) "$mainUrl/search/$q/page/$page/" else "$mainUrl/search/$q"
         val (items, hasNext) = fetchCards(url)
         return newSearchResponseList(items, hasNext)
     }
@@ -97,7 +108,7 @@ class MyCimaProvider : MainAPI() {
         }
     }
 
-    // Independent stage: only this site's own servers (button.mc-server-btn). No cross-site siblings.
+    // Independent stage: only this site's own servers (li[data-watch]). No cross-site siblings.
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
