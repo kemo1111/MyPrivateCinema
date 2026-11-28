@@ -1,0 +1,110 @@
+package com.example
+
+import org.jsoup.Jsoup
+import org.junit.Assert.*
+import org.junit.Test
+
+class CimaClubParserTest {
+    private fun doc(n: String) = Jsoup.parse(javaClass.getResourceAsStream("/cimaclub/$n")!!.readBytes().toString(Charsets.UTF_8))
+    private fun text(n: String) = javaClass.getResourceAsStream("/cimaclub/$n")!!.readBytes().toString(Charsets.UTF_8)
+
+    // ---- live fixtures: /ar/movies and /ar/series, 2026-11-28 ----
+    @Test fun movieCards() {
+        val cards = CimaClubParser.cards(doc("movies.html"))
+        assertEquals(20, cards.size)
+        val first = cards.first()
+        assertEquals("1726", first.tmdbId)
+        assertEquals("آيرون مان", first.title)
+        assertEquals(2008, first.year)
+        assertEquals("آيرون-مان", first.slug)
+        assertEquals(CimaClubParser.Kind.MOVIE, first.type)
+        assertTrue(first.poster!!.startsWith("https://image.tmdb.org/t/p/w342/"))
+        assertTrue(cards.all { it.title.isNotBlank() && it.poster != null })
+    }
+
+    @Test fun seriesCards() {
+        val cards = CimaClubParser.cards(doc("series.html"))
+        assertEquals(20, cards.size)
+        val first = cards.first()
+        assertEquals("42009", first.tmdbId)
+        assertEquals("Black Mirror", first.title)
+        assertEquals(2011, first.year)
+        assertEquals(CimaClubParser.Kind.SERIES, first.type)
+    }
+
+    // ---- embed servers: the site's own 7, same order as api.min.js ----
+    @Test fun movieEmbeds() {
+        val embeds = CimaClubParser.embedSources("1726", false)
+        assertEquals(7, embeds.size)
+        assertEquals("https://embed.smashystream.com/playere.php?tmdb=1726", embeds[0].url)
+        assertEquals("https://www.2embed.cc/embed/1726", embeds[1].url)
+        assertEquals("https://vidlink.pro/movie/1726", embeds[2].url)
+        assertEquals("https://player.videasy.net/movie/1726", embeds[3].url)
+        assertEquals("https://vidsrc.me/embed/movie?tmdb=1726", embeds[4].url)
+        assertEquals("https://vidsrc.to/embed/movie/1726", embeds[5].url)
+        assertEquals("https://multiembed.mov/?video_id=1726&tmdb=1", embeds[6].url)
+    }
+
+    @Test fun seriesEmbeds() {
+        val embeds = CimaClubParser.embedSources("42009", true, 1, 1)
+        assertEquals(7, embeds.size)
+        assertEquals("https://embed.smashystream.com/playere.php?tmdb=42009&season=1&episode=1", embeds[0].url)
+        assertEquals("https://www.2embed.cc/embedtv/42009&s=1&e=1", embeds[1].url)
+        assertEquals("https://vidlink.pro/tv/42009/1/1", embeds[2].url)
+        assertEquals("https://vidsrc.to/embed/tv/42009/1/1", embeds[5].url)
+    }
+
+    // ---- URL round-trip: detail URL carries the metadata load() needs ----
+    @Test fun detailUrlRoundTrip() {
+        val card = CimaClubParser.cards(doc("movies.html")).first()
+        val url = CimaClubParser.detailUrl("https://www.cimaclub4u.com", card)
+        val d = CimaClubParser.parseDetailUrl(url)!!
+        assertEquals("1726", d.tmdbId)
+        assertEquals(false, d.isSeries)
+        assertEquals("آيرون مان", d.title)
+        assertEquals(2008, d.year)
+        assertEquals(card.poster, d.poster)
+    }
+
+    @Test fun episodeUrlParsesSeasonEpisode() {
+        val url = "https://www.cimaclub4u.com/series?id=42009&slug=black-mirror&cc_title=Black%20Mirror&season=3&episode=4"
+        val d = CimaClubParser.parseDetailUrl(url)!!
+        assertEquals(true, d.isSeries)
+        assertEquals(3, d.season)
+        assertEquals(4, d.episode)
+        assertEquals("Black Mirror", d.title)
+    }
+
+    @Test fun titleFromSlug() {
+        assertEquals("Black Mirror", CimaClubParser.titleFromSlug("black-mirror", null))
+        assertEquals("آيرون مان", CimaClubParser.titleFromSlug("آيرون-مان", null))
+        assertEquals("Fallback", CimaClubParser.titleFromSlug("watch", "Fallback"))
+        assertNull(CimaClubParser.latinTitle("آيرون-مان"))
+        assertEquals("Black Mirror", CimaClubParser.latinTitle("black-mirror"))
+    }
+
+    // ---- search matching (Arabic-aware) ----
+    @Test fun searchMatches() {
+        val cards = CimaClubParser.cards(doc("movies.html")) + CimaClubParser.cards(doc("series.html"))
+        assertTrue(cards.any { CimaClubParser.matches(it, "آيرون") })
+        assertTrue(cards.any { CimaClubParser.matches(it, "ايرون") }) // alef forms
+        assertTrue(cards.any { CimaClubParser.matches(it, "black mirror") })
+        assertTrue(cards.none { CimaClubParser.matches(it, "الشاطر") })
+    }
+
+    // ---- TVMaze fixtures: search + /shows/305/episodes, 2026-11-28 ----
+    @Test fun tvmazeShowLookup() {
+        val shows = CimaClubParser.tvmazeShows(text("tvmaze_search_black_mirror.json"))
+        assertEquals(305, shows.first().first)
+        assertEquals("Black Mirror", shows.first().second)
+        assertEquals(305, CimaClubParser.tvmazeShowId(text("tvmaze_search_black_mirror.json"), "Black Mirror"))
+    }
+
+    @Test fun tvmazeEpisodes() {
+        val eps = CimaClubParser.tvmazeEpisodes(text("tvmaze_episodes_black_mirror.json"))
+        assertEquals(32, eps.size)
+        assertEquals(7, eps.map { it.season }.distinct().size)
+        assertEquals(CimaClubParser.EpisodeInfo(1, 1, "The National Anthem"), eps.first())
+        assertEquals(CimaClubParser.EpisodeInfo(7, 6, "USS Callister: Into Infinity"), eps.last())
+    }
+}
