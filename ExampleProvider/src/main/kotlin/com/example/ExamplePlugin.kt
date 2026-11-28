@@ -26,6 +26,7 @@ class ExamplePlugin: Plugin() {
         registerMainAPI(CimaTimeProvider())
         registerMainAPI(CimamixProvider())
         registerMainAPI(GetCimaProvider())
+        registerMainAPI(CimaClubProvider())
 
         // Extractors needed by Akwam watch pages (stmruby/streamruby players)
         registerExtractorAPI(StreamRuby())
