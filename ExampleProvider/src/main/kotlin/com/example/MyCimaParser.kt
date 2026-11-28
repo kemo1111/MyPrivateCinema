@@ -169,6 +169,27 @@ object MyCimaParser {
             it.attr("data-watch").ifBlank { it.attr("data-url") }.trim()
         } + serversMelody(doc)).filter { it.startsWith("http") }.distinct()
 
+    /** Direct download servers ("سيرفرات التحميل"): links with
+     * secure_stream= in the Download section. Each URL 302-redirects
+     * (WordPress) to the direct mp4 on the CDN - the player follows
+     * the redirect, so the link is returned as-is. The label is
+     * "تحميل مباشر <resolution>" when present ("720p HD" live).
+     * NOTE: for Ebenezer this mp4 is byte-identical to the edn watch
+     * mp4 (same ETag + Content-Length) - it is the same file served
+     * from /download/ instead of /watch/, i.e. a fallback mirror,
+     * not a different encode. It is still returned: it is a server
+     * the site itself lists, and it plays even if /watch/ ever fails. */
+    fun downloadLinks(doc: Document): List<Pair<String, String>> =
+        doc.select("a[href*=secure_stream]").mapNotNull { el ->
+            val url = el.attr("abs:href").ifBlank { el.attr("href") }.trim()
+            if (!url.startsWith("http")) return@mapNotNull null
+            val quality = el.selectFirst("quality")?.text()?.trim().orEmpty()
+            val res = el.selectFirst("resolution")?.text()?.trim().orEmpty()
+            val label = listOf(quality, res).filter { it.isNotBlank() }
+                .joinToString(" ").ifBlank { "تحميل مباشر" }
+            url to label
+        }.distinctBy { it.first }
+
     /** Melody servers: the watch page embeds one player iframe,
      * embed.php?vid=... . The provider then fetches that page and tries
      * the inner third-party iframe as well. Best-effort: the inner host

@@ -272,15 +272,11 @@ class MyCimaProvider : MainAPI() {
                         true
                     }
                 }
-                MyCimaServers.isVidone(serverUrl) -> {
-                    val target = MyCimaServers.vidoneTarget(serverUrl) ?: return false
-                    // okstream answers the full player page with NO Referer
-                    // header, but "Video embed restricted for this domain"
-                    // (38 bytes) when ANY Referer is sent - so pass null.
-                    loadExtractor(target, null, subtitleCallback, callback)
-                }
                 MyCimaServers.isOkstream(serverUrl) -> {
-                    loadExtractor(serverUrl, null, subtitleCallback, callback)
+                    resolveOkstream(serverUrl, subtitleCallback, callback)
+                }
+                MyCimaServers.redirectTarget(serverUrl) != null -> {
+                    resolveRedirect(serverUrl, data, subtitleCallback, callback)
                 }
                 serverUrl.contains("embed.php") -> {
                     // Melody watch-page embed. Try it directly, then the
@@ -303,23 +299,116 @@ class MyCimaProvider : MainAPI() {
         }
     }
 
+    /** A mycima-my.com base64 redirect (vidoneplayer=, mycimafsd=,
+     * slp_watch=, ...): decode it, then resolve the real target.
+     * okstream targets go through the unpacker; direct media files
+     * are played as-is; anything else goes to loadExtractor. */
+    private suspend fun resolveRedirect(
+        serverUrl: String,
+        data: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val target = MyCimaServers.redirectTarget(serverUrl) ?: return false
+        return when {
+            MyCimaServers.isOkstream(target) -> resolveOkstream(target, subtitleCallback, callback)
+            MyCimaServers.isDirectMedia(target) -> {
+                val type = if (target.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                callback(
+                    newExtractorLink("MyCima", "direct", target, type) {
+                        this.referer = serverUrl
+                        this.quality = Qualities.Unknown.value
+                    }
+                )
+                true
+            }
+            else -> loadExtractor(target, data, subtitleCallback, callback)
+        }
+    }
+
+    /** okstream embed page: fetch it with NO Referer header at all
+     * (app.get without headers sends none - and okstream answers
+     * "Video embed restricted" to ANY Referer, so never add one),
+     * unpack the packed JWPlayer JS and play its sources file
+     * directly. Falls back to loadExtractor (also with null referer)
+     * when the page is restricted or has no packed block. The
+     * ExtractorLink deliberately sets NO referer either: the m3u8
+     * was verified to answer 200 with no Referer. */
+    private suspend fun resolveOkstream(
+        embedUrl: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val html = try {
+            app.get(embedUrl, timeout = 15L).text
+        } catch (_: Exception) {
+            return loadExtractor(embedUrl, null, subtitleCallback, callback)
+        }
+        if (html.length < 100 || html.contains("Video embed restricted")) {
+            return loadExtractor(embedUrl, null, subtitleCallback, callback)
+        }
+        val unpacked = try {
+            MyCimaServers.unpackPackedJs(html)
+        } catch (_: Exception) {
+            null
+        }
+        val media = unpacked?.let { MyCimaServers.okstreamMediaUrl(it) }
+        if (media == null) {
+            return loadExtractor(embedUrl, null, subtitleCallback, callback)
+        }
+        val type = if (media.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+        callback(
+            newExtractorLink("okstream", "okstream", media, type) {
+                this.quality = Qualities.Unknown.value
+            }
+        )
+        return true
+    }
+
     // Independent stage: only this site's own servers. No cross-site siblings.
+    // Returns EVERY server the page lists: all watch servers (de-duplicated
+    // when a redirect and its direct URL point at the same embed - the site
+    // lists both for fastvip movies) PLUS the direct download servers
+    // ("سيرفرات التحميل"), which are playable mp4 links. The page is
+    // fetched once and shared by both lists.
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val servers = try {
-            MyCimaParser.servers(app.get(data).document)
+        val doc = try {
+            app.get(data).document
         } catch (_: Exception) {
             return false
         }
-        if (servers.isEmpty()) return false
+        val servers = try {
+            MyCimaParser.servers(doc)
+                .distinctBy { MyCimaServers.redirectTarget(it) ?: it }
+        } catch (_: Exception) {
+            emptyList()
+        }
         var found = false
         servers.amap { serverUrl ->
             try {
                 if (resolveServer(serverUrl, data, subtitleCallback, callback)) found = true
+            } catch (_: Exception) {
+            }
+        }
+        val downloads = try {
+            MyCimaParser.downloadLinks(doc)
+        } catch (_: Exception) {
+            emptyList()
+        }
+        for ((url, label) in downloads) {
+            try {
+                callback(
+                    newExtractorLink("MyCima", label, url, ExtractorLinkType.VIDEO) {
+                        this.referer = data
+                        this.quality = Qualities.Unknown.value
+                    }
+                )
+                found = true
             } catch (_: Exception) {
             }
         }
