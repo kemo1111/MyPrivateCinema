@@ -182,23 +182,28 @@ class CfSession(
     suspend fun get(
         url: String,
         headers: Map<String, String> = emptyMap(),
-        timeoutSec: Long = 15L
+        timeoutSec: Long = 15L,
+        accept: ((HttpResult) -> Boolean)? = null,
+        challengeUrl: String = url
     ): HttpResult? {
         val first = runGet(url, headers, timeoutSec) ?: return null
-        if (!isChallenge(first.code, first.headers, first.body)) return first
+        val isBad: (HttpResult) -> Boolean = { r ->
+            if (accept != null) !accept(r) else isChallenge(r.code, r.headers, r.body)
+        }
+        if (!isBad(first)) return first
 
         if (System.currentTimeMillis() < suppressDialogUntilMs) return null
 
         val solved = challengeMutex.withLock {
             // Double-check: another concurrent request for this same provider may have just solved it.
-            if (probeValid(url)) return@withLock true
+            if (accept == null && probeValid(url)) return@withLock true
             if (System.currentTimeMillis() < suppressDialogUntilMs) return@withLock false
 
             val activity = activityProvider() ?: return@withLock false
-            when (val res = CfChallengeDialog.show(activity, url, siteKey)) {
+            when (val res = CfChallengeDialog.show(activity, challengeUrl, siteKey)) {
                 is ChallengeResult.Solved -> {
                     userAgent = res.userAgent.ifBlank { userAgent }
-                    importCookieHeader(url, res.cookieHeader)
+                    importCookieHeader(challengeUrl, res.cookieHeader)
                     true
                 }
                 ChallengeResult.Cancelled,
@@ -214,7 +219,7 @@ class CfSession(
 
         // Retry ONCE with captured cookies + UA. Never reopen the dialog in a loop if still challenged.
         val retry = runGet(url, headers, timeoutSec) ?: return null
-        if (isChallenge(retry.code, retry.headers, retry.body)) {
+        if (isBad(retry)) {
             suppressDialogUntilMs = System.currentTimeMillis() + dismissCooldownMs
             return null
         }

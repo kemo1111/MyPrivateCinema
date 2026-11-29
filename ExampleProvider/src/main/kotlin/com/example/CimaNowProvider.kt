@@ -23,11 +23,39 @@ class CimaNowProvider : MainAPI() {
     // challenged; the user solves the check in a small window (no auto-bypass).
     private val cf = com.example.cf.CfSession("CimaNow")
 
-    /** Plain request first; if Cloudflare challenges it, ask the user once via the cf window. */
-    private suspend fun getText(url: String, headers: Map<String, String> = emptyMap(), timeout: Long = 15L): String {
+    @Volatile private var lastInfo = ""
+
+    private fun marker(code: Int, body: String): String {
+        val t = body.take(4096).lowercase()
+        val m = when {
+            "ستوب" in t -> "stop-block"
+            "just a moment" in t || "challenges.cloudflare.com" in t -> "cf-challenge"
+            "cf-turnstile" in t -> "turnstile"
+            t.isBlank() -> "empty"
+            else -> "other"
+        }
+        return "HTTP $code ${body.length}b $m"
+    }
+
+    /**
+     * Plain request first. [accept] decides whether a response is the real content; when it
+     * is not (a Cloudflare page, a redirect to /home/, a block page) the user is asked once
+     * to pass the check in a small window opened on [windowUrl] (the site page), then the
+     * request is retried with the window's cookies. Nothing is solved automatically.
+     */
+    private suspend fun getText(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        timeout: Long = 15L,
+        accept: ((String) -> Boolean)? = null,
+        windowUrl: String = url
+    ): String {
+        val okCf: (com.example.cf.CfSession.HttpResult) -> Boolean = { r ->
+            r.code in 200..299 && !cf.isChallenge(r.code, r.headers, r.body) && (accept == null || accept(r.body))
+        }
         if (cf.hasClearance(url)) {
-            val r = cf.get(url, headers, timeout)
-            if (r != null && r.code in 200..299) return r.body
+            val r = cf.get(url, headers, timeout, okCf, windowUrl)
+            if (r != null && okCf(r)) { lastInfo = marker(r.code, r.body) + " (cf)"; return r.body }
         }
         val plain = try {
             app.get(url, headers = headers, timeout = timeout)
@@ -36,14 +64,34 @@ class CimaNowProvider : MainAPI() {
         } catch (_: Exception) {
             null
         }
-        if (plain != null && plain.code in 200..299 && !cf.isChallenge(plain.code, plain.headers, plain.text)) return plain.text
-        val viaCf = cf.get(url, headers, timeout)
-        if (viaCf != null && viaCf.code in 200..299) return viaCf.body
+        if (plain != null) {
+            lastInfo = marker(plain.code, plain.text)
+            if (plain.code in 200..299 && !cf.isChallenge(plain.code, plain.headers, plain.text) &&
+                (accept == null || accept(plain.text))) return plain.text
+        }
+        val viaCf = cf.get(url, headers, timeout, okCf, windowUrl)
+        if (viaCf != null) {
+            lastInfo = marker(viaCf.code, viaCf.body) + " (after window)"
+            if (okCf(viaCf)) return viaCf.body
+        } else {
+            lastInfo += " | window: none/dismissed"
+        }
         return plain?.text ?: throw java.io.IOException("blocked")
     }
 
     private suspend fun getDoc(url: String, headers: Map<String, String> = emptyMap(), timeout: Long = 15L) =
         org.jsoup.Jsoup.parse(getText(url, headers, timeout), url)
+
+
+    /** Short stage notes for the last loadLinks run; shown as a toast only when nothing was found. */
+    private fun toastDiag(notes: List<String>) {
+        try {
+            val a = com.example.cf.CloudStreamActivityLocator.currentActivity() ?: return
+            val msg = "Cima Now: " + notes.joinToString(" | ")
+            a.runOnUiThread { android.widget.Toast.makeText(a, msg, android.widget.Toast.LENGTH_LONG).show() }
+        } catch (_: Throwable) {
+        }
+    }
 
     override val hasMainPage = true
     override var lang = "ar"
@@ -239,6 +287,18 @@ class CimaNowProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
+        val notes = java.util.Collections.synchronizedList(ArrayList<String>())
+        val ok = loadLinksInner(data, subtitleCallback, callback, notes)
+        if (!ok) toastDiag(notes.toList().ifEmpty { listOf("no result") })
+        return ok
+    }
+
+    private suspend fun loadLinksInner(
+        data: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit,
+        notes: MutableList<String>
+    ): Boolean {
         var found = false
         // ---- Path 1: direct watching/ page ----
         val watchingUrl = CimaNowWatch.watchingUrl(data)
@@ -246,10 +306,12 @@ class CimaNowProvider : MainAPI() {
             // The gate redirects blocked requests to /home/; that
             // page is not an encrypted watch page, so decrypting it
             // returns null and we fall through to path 2 below.
-            getText(watchingUrl, mapOf("Referer" to data), 12L)
-        } catch (_: Exception) {
+            getText(watchingUrl, mapOf("Referer" to data), 12L, { h -> runCatching { CimaNowWatch.decryptWatchPage(h) }.getOrNull() != null }, data)
+        } catch (e: Exception) {
+            notes.add("watch page: ${e.javaClass.simpleName}")
             null
         }
+        notes.add("watch: $lastInfo")
         val decrypted = rawHtml?.let {
             try {
                 CimaNowWatch.decryptWatchPage(it)
@@ -257,12 +319,14 @@ class CimaNowProvider : MainAPI() {
                 null
             }
         }
+        if (rawHtml != null && decrypted == null) notes.add("watch page gated/not decryptable")
         if (decrypted != null) {
             val servers = try {
                 CimaNowWatch.servers(decrypted)
             } catch (_: Exception) {
                 emptyList()
             }
+            notes.add("servers ${servers.size}")
             if (servers.isNotEmpty()) {
                 // The page's own selected embed, if present, is free.
                 try {
@@ -289,15 +353,21 @@ class CimaNowProvider : MainAPI() {
         // بترويسات مخفّفة (بدون Referer) إذا لم تُرجع الأولى معرّف منشور.
         try {
             val slug = CimaNowWatch.postSlug(data) ?: return false
-            val wpJson = wpJsonWithFallback(slug, data) ?: return false
-            val postId = CimaNowWatch.postIdFromWpJson(wpJson) ?: return false
+            val wpJson = wpJsonWithFallback(slug, data)
+            if (wpJson == null) { notes.add("wp-json: $lastInfo"); return false }
+            val postId = CimaNowWatch.postIdFromWpJson(wpJson)
+            if (postId == null) { notes.add("wp-json no post id (${wpJson.length}b)"); return false }
+            notes.add("post $postId")
             CimaNowWatch.KNOWN_SERVER_INDICES.amap { (index, name) ->
                 try {
                     val server = CimaNowWatch.Server(index, postId, name)
                     val switchHtml = getText(CimaNowWatch.switchUrl(mainUrl, server), mapOf("Referer" to data), 15L)
-                    val embed = CimaNowWatch.iframeFromSwitch(switchHtml) ?: return@amap
+                    val embed = CimaNowWatch.iframeFromSwitch(switchHtml)
+                    if (embed == null) { notes.add("$name: no iframe (${switchHtml.length}b)"); return@amap }
                     if (resolveEmbed(embed, data, name, subtitleCallback, callback)) found = true
-                } catch (_: Exception) {
+                    else notes.add("$name: embed unresolved")
+                } catch (e: Exception) {
+                    notes.add("$name: ${e.javaClass.simpleName}")
                 }
             }
         } catch (_: Exception) {
@@ -312,13 +382,13 @@ class CimaNowProvider : MainAPI() {
     private suspend fun wpJsonWithFallback(slug: String, referer: String): String? {
         val url = CimaNowWatch.wpJsonUrl(mainUrl, slug)
         val first = try {
-            getText(url, mapOf("Referer" to referer), 15L)
+            getText(url, mapOf("Referer" to referer), 15L, { j -> CimaNowWatch.postIdFromWpJson(j) != null }, referer)
         } catch (_: Exception) {
             null
         }
         if (first != null && CimaNowWatch.postIdFromWpJson(first) != null) return first
         return try {
-            getText(url)
+            getText(url, emptyMap(), 15L, { j -> CimaNowWatch.postIdFromWpJson(j) != null }, referer)
         } catch (_: Exception) {
             null
         }
