@@ -18,7 +18,7 @@
         "version": 66,
         "internalName": "ExampleProvider",
         "description": "\u0625\u0636\u0627\u0641\u0627\u062a \u0643\u064a\u0645\u0648: TopCinema \u0648 MyCima \u0648 ArabSeed \u0648 Cima4U \u0648 FaselHD \u0648 EgyDead \u0648 Shahid4U \u0648 Akwam \u0648 GetCima",
-        "url": "https://raw.githubusercontent.com/kemo1111/MyPrivateCinema/builds/ExampleProvider.cs3",
+        "url": "https://raw.githubusercontent.com/kemo1111/MyPrivateCinema/4b4fe457575d1a49710ab1bca866638acb0a4ec8/ExampleProvider.cs3",
         "name": "ExampleProvider"
     },
     {
@@ -39,7 +39,7 @@
         "version": 1,
         "internalName": "FiveTv",
         "description": "5TV (5tv.lol) - \u0645\u0633\u062a\u0642\u0644",
-        "url": "https://raw.githubusercontent.com/kemo1111/MyPrivateCinema/builds/FiveTv.cs3",
+        "url": "https://raw.githubusercontent.com/kemo1111/MyPrivateCinema/4b4fe457575d1a49710ab1bca866638acb0a4ec8/FiveTv.cs3",
         "name": "FiveTv"
     },
     {
@@ -64,7 +64,7 @@
         "version": 11,
         "internalName": "Youtube",
         "description": "By Abodabodd - source: github.com/Abodabodd/re-3arabi",
-        "url": "https://raw.githubusercontent.com/kemo1111/MyPrivateCinema/builds/Youtube.cs3",
+        "url": "https://raw.githubusercontent.com/kemo1111/MyPrivateCinema/4b4fe457575d1a49710ab1bca866638acb0a4ec8/Youtube.cs3",
         "name": "Youtube"
     }
 ]
