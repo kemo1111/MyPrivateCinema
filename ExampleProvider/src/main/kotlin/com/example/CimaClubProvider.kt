@@ -269,6 +269,7 @@ class CimaClubProvider : MainAPI() {
                     if (t.isNotBlank()) { embedHtml = t; break }
                 } catch (_: Exception) { }
             }
+            embedHtml?.let { loadArabicSubs(it, subtitleCallback) }
             val dataSrc = embedHtml?.let { CimaClubParser.twoEmbedDataSrc(it) } ?: return false
             val swishHtml = app.get(dataSrc, headers = mapOf("Referer" to embedUrl), timeout = 15L).text
             val playerUrl = CimaClubParser.swishPlayerUrl(swishHtml) ?: return false
@@ -323,6 +324,20 @@ class CimaClubProvider : MainAPI() {
             true
         } catch (_: Exception) {
             false
+        }
+    }
+
+    /** Adds soft Arabic subtitles (OpenSubtitles via Stremio, keyless) for a movie's IMDb id. Best effort. */
+    private suspend fun loadArabicSubs(embedHtml: String, subtitleCallback: (SubtitleFile) -> Unit) {
+        try {
+            val imdb = CimaClubParser.imdbIdFromEmbed(embedHtml) ?: return
+            val json = app.get("https://opensubtitles-v3.strem.io/subtitles/movie/$imdb.json", timeout = 12L).text
+            CimaClubParser.arabicSubtitleUrls(json).forEachIndexed { i, u ->
+                subtitleCallback(SubtitleFile("العربية ${i + 1}", u))
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
         }
     }
 }

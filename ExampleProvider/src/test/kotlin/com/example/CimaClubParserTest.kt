@@ -191,4 +191,13 @@ class CimaClubParserTest {
     @Test fun vidsrcMediaUrlsEmpty() {
         assertTrue(CimaClubParser.vidsrcMediaUrls("""{"error":"unavailable"}""").isEmpty())
     }
+
+    @Test fun imdbIdFromEmbedMovie() {
+        assertEquals("tt0371746", CimaClubParser.imdbIdFromEmbed(text("twoembed_movie.html")))
+    }
+
+    @Test fun arabicSubtitleUrlsPicksOnlyArabic() {
+        val json = """{"subtitles":[{"id":"1","url":"https://s/en1","lang":"eng"},{"id":"2","url":"https://s/ar1","lang":"ara"},{"id":"3","url":"https://s/ar2","lang":"ara"},{"id":"4","url":"https://s/pe","lang":"per"}]}"""
+        assertEquals(listOf("https://s/ar1", "https://s/ar2"), CimaClubParser.arabicSubtitleUrls(json))
+    }
 }

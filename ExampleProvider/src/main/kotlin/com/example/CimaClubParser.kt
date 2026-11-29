@@ -198,6 +198,30 @@ object CimaClubParser {
     }
 
     // ------------------------------------------------------------------
+    // Soft Arabic subtitles (v62). The TMDB-embed players give no burned-in
+    // Arabic, so we look up Arabic .srt files by IMDb id on the keyless
+    // Stremio OpenSubtitles endpoint.
+    // ------------------------------------------------------------------
+
+    /** IMDb id (tt1234567) found in the 2Embed page (its share-embed field), or null. */
+    fun imdbIdFromEmbed(html: String): String? =
+        Regex("""2embed\.cc/embed/(tt\d{6,10})""").find(html)?.groupValues?.get(1)
+
+    /** Arabic subtitle file URLs from the OpenSubtitles-v3 JSON, at most [max]. */
+    fun arabicSubtitleUrls(json: String, max: Int = 4): List<String> {
+        val out = ArrayList<String>()
+        val obj = Regex("""\{[^{}]*\}""")
+        for (m in obj.findAll(json)) {
+            val o = m.value
+            if (!Regex(""""lang"\s*:\s*"ara"""").containsMatchIn(o)) continue
+            val u = Regex(""""url"\s*:\s*"(https?:[^"]+)"""").find(o)?.groupValues?.get(1)?.replace("\\/", "/") ?: continue
+            if (u !in out) out.add(u)
+            if (out.size >= max) break
+        }
+        return out
+    }
+
+    // ------------------------------------------------------------------
     // Search matching: Arabic-aware normalisation (alef forms, teh
     // marbuta, tatweel, diacritics) so "آيرون" matches "ايرون مان".
     // ------------------------------------------------------------------
