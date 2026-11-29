@@ -28,6 +28,7 @@ class ExamplePlugin: Plugin() {
         registerMainAPI(CimamixProvider())
         registerMainAPI(GetCimaProvider())
         registerMainAPI(CimaClubProvider())
+        registerMainAPI(FiveTvProvider())
 
         // Extractors needed by Akwam watch pages (stmruby/streamruby players)
         registerExtractorAPI(StreamRuby())
