@@ -37,6 +37,45 @@ object WebEmbedResolver {
         })();
     """.trimIndent()
 
+    /**
+     * JS fetch/XHR bridge. CloudStream's WebViewResolver has no JavascriptInterface and no
+     * onPageStarted hook, so the page script reports media URLs the only way the resolver can
+     * observe: it fires a request to a marker URL that shouldInterceptRequest sees, with the real
+     * URL in the query. Players that fetch playlists from JS (blob/MSE) become visible this way.
+     * The script runs at page load, so requests made before it are not seen.
+     */
+    const val BRIDGE_MARKER = "https://cs-bridge.invalid/b?u="
+    val INTERCEPT = Regex("""(\.(m3u8|mp4)(\?|$))|(cs-bridge\.invalid/b\?u=)""", RegexOption.IGNORE_CASE)
+    private val BRIDGE_MEDIA = Regex("""\.(m3u8|mp4|mpd)(\?|#|$)""", RegexOption.IGNORE_CASE)
+
+    /** Pure matcher: does this URL (from a fetch/XHR call) look like a real playlist or video file? */
+    fun isBridgeMedia(url: String): Boolean =
+        url.startsWith("http", ignoreCase = true) && BRIDGE_MEDIA.containsMatchIn(url) && !JUNK.containsMatchIn(url)
+
+    /** Real URL carried by a bridge marker request, or null if this is not a marker or carries junk. */
+    fun unwrapBridge(url: String): String? {
+        val i = url.indexOf(BRIDGE_MARKER)
+        if (i < 0) return null
+        val raw = url.substring(i + BRIDGE_MARKER.length)
+        val dec = runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrNull() ?: return null
+        return dec.takeIf { isBridgeMedia(it) }
+    }
+
+    val BRIDGE_SCRIPT = """
+        (function(){
+          if(window.__csBridge) return; window.__csBridge=true;
+          var seen={}; var re=/\.(m3u8|mp4|mpd)(\?|#|${'$'})/i;
+          function rep(u){ try{
+            if(!u) return; u=String(u.url||u);
+            u=new URL(u, document.baseURI).href;
+            if(!re.test(u)||seen[u]) return; seen[u]=1;
+            var i=new Image(); i.src='${BRIDGE_MARKER}'+encodeURIComponent(u);
+          }catch(e){} }
+          try{ var of=window.fetch; window.fetch=function(a,b){ rep(a); return of.apply(this,arguments); }; }catch(e){}
+          try{ var oo=XMLHttpRequest.prototype.open; XMLHttpRequest.prototype.open=function(m,u){ rep(u); return oo.apply(this,arguments); }; }catch(e){}
+        })();
+    """.trimIndent()
+
     fun isMedia(url: String): Boolean = MEDIA.containsMatchIn(url) && !JUNK.containsMatchIn(url)
 
     /** Hosts that only exist as JS players: the ones worth a WebView attempt. */
@@ -62,27 +101,33 @@ object WebEmbedResolver {
             gate.withPermit {
                 runCatching {
                     val resolver = WebViewResolver(
-                        interceptUrl = MEDIA,
+                        interceptUrl = INTERCEPT,
                         additionalUrls = emptyList(),
-                        script = START_SCRIPT,
+                        script = BRIDGE_SCRIPT + "\n" + START_SCRIPT,
                         timeout = timeoutMs - 3_000L
                     )
                     val req: Request = com.lagradost.nicehttp.requestCreator(
                         "GET", embedUrl, headers = mapOf("Referer" to referer)
                     )
-                    val (first, more) = resolver.resolveUsingWebView(req) { r -> isMedia(r.url.toString()) }
-                    (listOfNotNull(first) + more).firstOrNull { isMedia(it.url.toString()) }
+                    val (first, more) = resolver.resolveUsingWebView(req) { r -> r.url.toString().let { u -> isMedia(u) || unwrapBridge(u) != null } }
+                    (listOfNotNull(first) + more).firstOrNull { it.url.toString().let { u -> isMedia(u) || unwrapBridge(u) != null } }
                 }.getOrNull()
             }
         } ?: return false
-        val url = found.url.toString()
+        val rawUrl = found.url.toString()
+        val bridged = unwrapBridge(rawUrl)
+        val url = bridged ?: rawUrl
         val probeHeaders = found.headers.toMap().filterKeys { it.equals("Referer", true) || it.equals("Origin", true) || it.equals("User-Agent", true) }
             .let { if (it.keys.none { k -> k.equals("Referer", true) }) it + ("Referer" to embedUrl) else it }
         if (!HlsProbe.passes(url, probeHeaders)) {
             println("WebEmbedResolver: probe failed for $label ${java.net.URI(url).host}")
             return false
         }
-        val type = if (url.contains(".m3u8", ignoreCase = true)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+        val type = when {
+            url.contains(".m3u8", ignoreCase = true) -> ExtractorLinkType.M3U8
+            url.contains(".mpd", ignoreCase = true) -> ExtractorLinkType.DASH
+            else -> ExtractorLinkType.VIDEO
+        }
         val hdrs = found.headers.toMap().filterKeys { it.equals("Referer", true) || it.equals("Origin", true) || it.equals("User-Agent", true) }
         callback(newExtractorLink(source, label, url, type) {
             this.referer = embedUrl
