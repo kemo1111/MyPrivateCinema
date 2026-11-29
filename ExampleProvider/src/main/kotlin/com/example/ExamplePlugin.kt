@@ -12,6 +12,7 @@ class ExamplePlugin: Plugin() {
     override fun load(context: Context) {
         activity = context as? AppCompatActivity
         CrossServerSettings.appContext = context.applicationContext
+        com.example.cf.CloudStreamActivityLocator.install(context)
 
         // All providers should be added in this manner
         registerMainAPI(ExampleProvider())

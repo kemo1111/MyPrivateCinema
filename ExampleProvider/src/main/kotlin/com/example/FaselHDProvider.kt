@@ -681,11 +681,37 @@ class FaselHDProvider : MainAPI() {
     }
     private val hostMutex = Mutex()
 
+    // v59: user-solved Cloudflare window, per provider (own cookies, own UA, never shared).
+    private val cf = com.example.cf.CfSession("FaselHD")
+
+    private fun timing(stage: String, startMs: Long, extra: String = "") {
+        Log.i("FaselHD-TIMING", "$stage ${System.currentTimeMillis() - startMs}ms $extra".trim())
+    }
+
+    private val hostPrefs get() = CrossServerSettings.appContext?.getSharedPreferences("faselhd_cache", android.content.Context.MODE_PRIVATE)
+    private fun loadSavedHost(): String? = runCatching {
+        val p = hostPrefs ?: return null
+        val h = p.getString("host", null) ?: return null
+        val at = p.getLong("at", 0L)
+        // A saved host is trusted for 12 h; after that the race runs again.
+        if (System.currentTimeMillis() - at < 12L * 3600_000L && h.startsWith("http")) h else null
+    }.getOrNull()
+    private fun saveHost(h: String) {
+        runCatching { hostPrefs?.edit()?.putString("host", h)?.putLong("at", System.currentTimeMillis())?.apply() }
+    }
+
     private suspend fun resolveHost(): String = hostMutex.withLock { resolveHostLocked() }
 
     // v57: one resolve at a time (the home page asks from ~10 rows at once), and re-check the cache inside the lock.
     private suspend fun resolveHostLocked(): String {
         resolvedHost?.let { return it }
+        val t0 = System.currentTimeMillis()
+        loadSavedHost()?.let {
+            resolvedHost = it
+            mainUrl = it
+            timing("host-resolve(disk-cache)", t0, it)
+            return it
+        }
         val hosts = listOf(
             mainUrl,
             "https://www.fasel-hd.co",
@@ -731,8 +757,11 @@ class FaselHDProvider : MainAPI() {
             println("FaselHD: Host resolved successfully to $found")
             mainUrl = found
             resolvedHost = found
+            saveHost(found)
+            timing("host-resolve(race)", t0, found)
             return found
         }
+        timing("host-resolve(failed)", t0)
         return mainUrl
     }
 
@@ -782,6 +811,53 @@ class FaselHDProvider : MainAPI() {
     }
 
     private suspend fun safeGet(url: String, referer: String = url, headers: Map<String, String>? = null): Document? {
+        val t0 = System.currentTimeMillis()
+        val finalHeaders = headers(mainUrl, referer) + (headers ?: emptyMap())
+        // After the user has solved the Cloudflare window once, this session's cookies are used first.
+        if (cf.hasClearance(url)) {
+            val viaCf = cf.get(url, finalHeaders)
+            if (viaCf != null && viaCf.code in 200..299) {
+                val d = org.jsoup.Jsoup.parse(viaCf.body, viaCf.finalUrl)
+                if (!isBlocked(d)) {
+                    timing("page-fetch(cf-session)", t0, url.take(80))
+                    return d
+                }
+            }
+        }
+        val auto = safeGetAuto(url, referer, headers)
+        if (auto != null) {
+            timing("page-fetch(auto)", t0, url.take(80))
+            return auto
+        }
+        // Everything automatic failed: ask the USER to pass the Cloudflare check in a small window
+        // (once per session, 60 s cooldown if dismissed). Nothing is solved automatically.
+        val t1 = System.currentTimeMillis()
+        // Only for the site's own pages, never for third-party player hosts.
+        val ownSite = url.startsWith(mainUrl) || (runCatching { java.net.URI(url).host }.getOrNull() ?: "").contains("fasel", ignoreCase = true)
+        val manual = if (!ownSite) null else try {
+            cf.get(url, finalHeaders)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+        if (manual != null && manual.code in 200..299) {
+            val d = org.jsoup.Jsoup.parse(manual.body, manual.finalUrl)
+            if (!isBlocked(d)) {
+                timing("cf-window", t1, "solved")
+                return d
+            }
+        }
+        timing("page-fetch(failed)", t0, url.take(80))
+        // A cached host that no longer answers must not stay pinned across launches.
+        if (url.startsWith(mainUrl)) {
+            resolvedHost = null
+            runCatching { hostPrefs?.edit()?.remove("host")?.apply() }
+        }
+        return null
+    }
+
+    private suspend fun safeGetAuto(url: String, referer: String = url, headers: Map<String, String>? = null): Document? {
         println("FaselHD: safeGet -> $url (Referer: $referer)")
         val finalHeaders = headers(mainUrl, referer) + (headers ?: emptyMap())
         return runCatching {
@@ -821,11 +897,13 @@ class FaselHDProvider : MainAPI() {
                     }
                     // We must NOT match the main URL, otherwise WebViewResolver stops immediately before Cloudflare runs.
                     // We match a resource that is ONLY loaded after Cloudflare is bypassed (like the CDN or WP content).
+                    val gateT0 = System.currentTimeMillis()
                     val resolver = WebViewResolver(Regex("faselhdcdn|wp-content|gstatic"))
                     resolver.resolveUsingWebView(
                         requestCreator("GET", url, headers = finalHeaders)
                     )
                     
+                    timing("cf-gate-webview", gateT0)
                     // After WebView finishes, we do a fresh okhttp request which will use the solved cookies!
                     val cfRes = app.get(
                         url,
@@ -1716,6 +1794,7 @@ class FaselHDProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
+        val loadLinksT0 = System.currentTimeMillis()
         println("FaselHD: loadLinks for data -> $data")
         failedTokenUrls.clear()
         tokenClaimed.clear()
@@ -1839,6 +1918,7 @@ class FaselHDProvider : MainAPI() {
             if (index > 0) {
                 val delayMs = if (index == 1) 500L else 1_000L
                 Log.i("FaselHD", "CANDIDATE-DELAY ${delayMs}ms before candidate $index")
+                Log.i("FaselHD-TIMING", "candidate $index starts ${System.currentTimeMillis() - loadLinksT0}ms after loadLinks began")
                 delay(delayMs)
             }
 
