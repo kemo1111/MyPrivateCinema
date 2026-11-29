@@ -55,15 +55,33 @@ object FiveTvParser {
         val name: String,
         val qualityLabel: String,
         val quality: Int,
-        val isVipLocked: Boolean
+        val isVipLocked: Boolean,
+        val serverId: Long = 0L
     )
 
     data class DownloadItem(
         val url: String,
         val name: String,
         val qualityLabel: String,
-        val quality: Int
+        val quality: Int,
+        val dataId: Long = 0L
     )
+
+    private val OBJECT_ID_RE = Regex(""""objectId"\s*:\s*(\d+)""")
+    private val ACCESS_HOST_RE = Regex("""^https://(?:71stream\.one|ult4vid\.one|ultra4vid\.cam)/""", RegexOption.IGNORE_CASE)
+
+    /** result.data.url from the admin-ajax reply, e.g. {"success":true,"data":{"url":"https:\/\/..."}}. */
+    fun accessUrlFromJson(json: String): String? {
+        if (!Regex(""""success"\s*:\s*true""").containsMatchIn(json)) return null
+        val u = Regex(""""url"\s*:\s*"([^"]+)"""").find(json)?.groupValues?.get(1) ?: return null
+        return u.replace("\\/", "/").replace("\\u0026", "&").takeIf { it.startsWith("http") }
+    }
+
+    /** window.FTV_SERVER_FRONTEND.objectId from the page's inline script. */
+    fun objectId(html: String): Long? = OBJECT_ID_RE.find(html)?.groupValues?.get(1)?.toLongOrNull()
+
+    /** Hosts whose watch URL must be exchanged via admin-ajax (ftv_71_access_url) for a signed one. */
+    fun needsAccessUrl(url: String): Boolean = ACCESS_HOST_RE.containsMatchIn(url)
 
     private val BACKDROP_RE = Regex("""url\(['"]?(https?://[^'")]+)['"]?\)""", RegexOption.IGNORE_CASE)
     private val QUALITY_NUM_RE = Regex("""\b(2160|1080|720|480|360|240)p?\b""", RegexOption.IGNORE_CASE)
@@ -224,6 +242,26 @@ object FiveTvParser {
      * fixture was provided — verify selectors against a live series page).
      */
     private fun parseEpisodes(doc: Document, pageUrl: String, baseUrl: String): List<EpisodeItem> {
+        // Fixture-verified (live series + episode pages): .ftv-season-panel[data-season-panel=N] holds
+        // .ftv-episode-completion-item blocks, each with a card link whose <strong> reads "الحلقة N".
+        val panelItems = linkedMapOf<String, EpisodeItem>()
+        for (panel in doc.select(".ftv-season-panel")) {
+            val season = panel.attr("data-season-panel").trim().toIntOrNull() ?: 1
+            for (item in panel.select(".ftv-episode-completion-item")) {
+                val a = item.selectFirst("a.ftv-series-episode-card[href*=/episode/], a.ftv-episode-card[href*=/episode/]")
+                    ?: item.selectFirst("a[href*=/episode/]") ?: continue
+                val url = resolveHref(a, "href", baseUrl)
+                if (url.isBlank()) continue
+                val label = item.selectFirst("strong")?.text()?.replace(Regex("""\s+"""), " ")?.trim().orEmpty()
+                val epNum = EP_AR_RE.find(label)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: SLUG_EP_RE.find(url)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: (panelItems.size + 1)
+                panelItems.putIfAbsent(url, EpisodeItem(url, label.ifBlank { "الحلقة $epNum" }, season, epNum))
+            }
+        }
+        if (panelItems.isNotEmpty()) {
+            return panelItems.values.sortedWith(compareBy({ it.season }, { it.episode }))
+        }
         val scoped = doc.select(
             "section#episodes a[href*=/episode/], .ftv-episodes-list a[href*=/episode/], " +
                 ".ftv-season-episodes a[href*=/episode/], .ftv-episodes a[href*=/episode/], " +
@@ -292,7 +330,7 @@ object FiveTvParser {
             } else {
                 rawUrl
             }
-            out += ServerItem(finalUrl, name, qLabel, quality, isVip)
+            out += ServerItem(finalUrl, name, qLabel, quality, isVip, btn.attr("data-server-id").trim().toLongOrNull() ?: 0L)
         }
 
         // If the active signed iframe wasn't in the tabs (e.g. single-server page), include it first.
@@ -317,7 +355,7 @@ object FiveTvParser {
                 ?: runCatching { java.net.URI(url).host.orEmpty().removePrefix("www.") }.getOrDefault("Download")
             val qLabel = row.selectFirst(".ftv-download-server__info small")?.text()?.trim().orEmpty()
             val quality = parseQuality("$qLabel $url")
-            out.putIfAbsent(url, DownloadItem(url, name, qLabel, quality))
+            out.putIfAbsent(url, DownloadItem(url, name, qLabel, quality, a.attr("data-71-download-id").trim().toLongOrNull() ?: 0L))
         }
         return out.values.toList()
     }

@@ -234,41 +234,64 @@ class FiveTvProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val base = activeBase()
-        val doc = runSafe<Document?>(null) { app.get(data, timeout = 15L).document } ?: return false
+        val page = runSafe<com.lagradost.nicehttp.NiceResponse?>(null) { app.get(data, timeout = 15L) } ?: return false
+        val doc = page.document
+        val objectId = FiveTvParser.objectId(page.text)
 
         // Player iframe explicitly uses referrerpolicy="origin", so send "https://<mirror>/" as Referer.
         val embedReferer = "${originOf(data)}/"
 
-        val watchServers = FiveTvParser.parseWatchServers(doc, base)
-            .filterNot { it.isVipLocked && it.url.isBlank() }
-        val watchUrls = watchServers.mapTo(hashSetOf()) { it.url }
+        // VIP-locked tabs need a login: skip them. The rest are all tried.
+        val watchServers = FiveTvParser.parseWatchServers(doc, base).filterNot { it.isVipLocked }
         val downloadServers = FiveTvParser.parseDownloadServers(doc, base)
-            .filter { it.url !in watchUrls }
 
         val found = AtomicBoolean(false)
 
+        // The site's own script swaps 71Stream / Ult4Vid / Ultra4Vid tabs for a signed URL it fetches with
+        // POST admin-ajax (action=ftv_71_access_url); the raw HTML URL has no signature and is refused.
+        suspend fun signed(url: String, id: Long, type: String): String? {
+            if (objectId == null || id <= 0L) return null
+            return runSafe<String?>(null) {
+                val ajax = "$base/wp-admin/admin-ajax.php"
+                val res = app.post(
+                    ajax,
+                    data = mapOf(
+                        "action" to "ftv_71_access_url",
+                        "object_id" to objectId.toString(),
+                        "server_id" to id.toString(),
+                        "server_type" to type
+                    ),
+                    headers = mapOf(
+                        "X-Requested-With" to "XMLHttpRequest",
+                        "Origin" to originOf(data),
+                        "Accept" to "application/json, text/plain, */*"
+                    ),
+                    referer = data,
+                    timeout = 15L
+                ).text
+                FiveTvParser.accessUrlFromJson(res)
+            }
+        }
+
         coroutineScope {
-            // Resolve ALL watch servers (active signed iframe + all remaining tabs).
             for (srv in watchServers) {
                 launch {
-                    val label = listOf(srv.name, srv.qualityLabel)
-                        .filter { it.isNotBlank() }
-                        .joinToString(" ")
-                    if (resolveHostLink(srv.url, label, srv.quality, embedReferer, subtitleCallback, callback)) {
-                        found.set(true)
-                    }
+                    val label = listOf(srv.name, srv.qualityLabel).filter { it.isNotBlank() }.joinToString(" ")
+                    val target = if (FiveTvParser.needsAccessUrl(srv.url)) signed(srv.url, srv.serverId, "watch") ?: srv.url else srv.url
+                    val ok = kotlinx.coroutines.withTimeoutOrNull(40_000L) {
+                        resolveHostLink(target, label, srv.quality, embedReferer, subtitleCallback, callback)
+                    } ?: false
+                    if (ok) found.set(true)
                 }
             }
-
-            // Resolve ALL download servers with their quality labels.
             for (dl in downloadServers) {
                 launch {
-                    val label = listOf("تحميل", dl.name, dl.qualityLabel)
-                        .filter { it.isNotBlank() }
-                        .joinToString(" ")
-                    if (resolveHostLink(dl.url, label, dl.quality, embedReferer, subtitleCallback, callback)) {
-                        found.set(true)
-                    }
+                    val label = listOf("تحميل", dl.name, dl.qualityLabel).filter { it.isNotBlank() }.joinToString(" ")
+                    val target = if (FiveTvParser.needsAccessUrl(dl.url) && dl.dataId > 0L) signed(dl.url, dl.dataId, "download") ?: dl.url else dl.url
+                    val ok = kotlinx.coroutines.withTimeoutOrNull(40_000L) {
+                        resolveHostLink(target, label, dl.quality, embedReferer, subtitleCallback, callback)
+                    } ?: false
+                    if (ok) found.set(true)
                 }
             }
         }
