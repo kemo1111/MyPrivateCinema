@@ -210,7 +210,22 @@ class CimaClubProvider : MainAPI() {
                 }
                 // v47: كل مضيف JS يُجرَّب في WebView التطبيق (أول طلب m3u8/mp4 حقيقي).
                 if (label != "2Embed") {
-                    if (WebEmbedResolver.sniff("Cima Club", "web $label", embedUrl, data, callback)) found = true
+                    // v49: مستخرج مباشر لكل مضيف (يُستدعى بالاسم، بلا مطابقة غامضة) ثم WebView.
+                    var direct = false
+                    val ex: com.lagradost.cloudstream3.utils.ExtractorApi? = when (label) {
+                        "VidSrc" -> VidSrcBuzz()
+                        "VidSrc.to" -> VidSrcTo()
+                        "MultiEmbed" -> MultiEmbed()
+                        "VidLink" -> VidLinkExtractor()
+                        "Videasy" -> VideasyExtractor()
+                        "SmashyStream" -> SmashyStreamExtractor()
+                        else -> null
+                    }
+                    if (ex != null) {
+                        ex.getUrl(embedUrl, data, subtitleCallback) { l -> direct = true; callback(l) }
+                    }
+                    if (direct) found = true
+                    else if (WebEmbedResolver.sniff("Cima Club", "web $label", embedUrl, data, callback)) found = true
                 }
                 // v46: المضيفون الستة الآخرون (SmashyStream, VidLink,
                 // Videasy, VidSrc, VidSrc.to, MultiEmbed) لم يعودوا
