@@ -294,7 +294,7 @@ class FiveTvProvider : MainAPI() {
             for (dl in downloadServers) {
                 launch {
                     val label = listOf("تحميل", dl.name, dl.qualityLabel).filter { it.isNotBlank() }.joinToString(" ")
-                    val target = if (FiveTvParser.needsAccessUrl(dl.url) && dl.dataId > 0L) signed(dl.url, dl.dataId, "download") ?: dl.url else dl.url
+                    val target = dl.url
                     val ok = kotlinx.coroutines.withTimeoutOrNull(40_000L) {
                         resolveHostLink(target, label, dl.quality, false, embedReferer, subtitleCallback, callback)
                     } ?: false
