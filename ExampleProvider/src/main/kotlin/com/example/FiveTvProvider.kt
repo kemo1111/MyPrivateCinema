@@ -193,7 +193,6 @@ class FiveTvProvider : MainAPI() {
         targetUrl: String,
         label: String,
         qualityHint: Int,
-        allowSniff: Boolean,
         referer: String,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
@@ -217,8 +216,6 @@ class FiveTvProvider : MainAPI() {
             loadExtractor(targetUrl, referer, subtitleCallback, wrappedCallback)
         }
         if (viaExtractor || extractorHit.get()) return@runSafe true
-
-        if (!allowSniff) return@runSafe false
 
         // Fallback: WebView sniff using the exact URL (preserves ftv_exp & ftv_sig when signed).
         WebEmbedResolver.sniff(
@@ -246,11 +243,7 @@ class FiveTvProvider : MainAPI() {
 
         // VIP-locked tabs need a login: skip them. The rest are all tried.
         val watchServers = FiveTvParser.parseWatchServers(doc, base).filterNot { it.isVipLocked }
-        // Download rows on 71Stream / Ult4Vid / Ultra4Vid are download PAGES for the same files the watch
-        // tabs already play. Sniffing them returned a 1-second placeholder on device (v58), so they are
-        // not offered; other hosts' download rows only resolve through an extractor or a direct file.
         val downloadServers = FiveTvParser.parseDownloadServers(doc, base)
-            .filterNot { FiveTvParser.needsAccessUrl(it.url) }
 
         val found = AtomicBoolean(false)
 
@@ -286,7 +279,7 @@ class FiveTvProvider : MainAPI() {
                     val label = listOf(srv.name, srv.qualityLabel).filter { it.isNotBlank() }.joinToString(" ")
                     val target = if (FiveTvParser.needsAccessUrl(srv.url)) signed(srv.url, srv.serverId, "watch") ?: srv.url else srv.url
                     val ok = kotlinx.coroutines.withTimeoutOrNull(40_000L) {
-                        resolveHostLink(target, label, srv.quality, true, embedReferer, subtitleCallback, callback)
+                        resolveHostLink(target, label, srv.quality, embedReferer, subtitleCallback, callback)
                     } ?: false
                     if (ok) found.set(true)
                 }
@@ -294,9 +287,9 @@ class FiveTvProvider : MainAPI() {
             for (dl in downloadServers) {
                 launch {
                     val label = listOf("تحميل", dl.name, dl.qualityLabel).filter { it.isNotBlank() }.joinToString(" ")
-                    val target = dl.url
+                    val target = if (FiveTvParser.needsAccessUrl(dl.url) && dl.dataId > 0L) signed(dl.url, dl.dataId, "download") ?: dl.url else dl.url
                     val ok = kotlinx.coroutines.withTimeoutOrNull(40_000L) {
-                        resolveHostLink(target, label, dl.quality, false, embedReferer, subtitleCallback, callback)
+                        resolveHostLink(target, label, dl.quality, embedReferer, subtitleCallback, callback)
                     } ?: false
                     if (ok) found.set(true)
                 }
