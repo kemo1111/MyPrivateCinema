@@ -273,7 +273,7 @@ class CimaClubProvider : MainAPI() {
             val swishHtml = app.get(dataSrc, headers = mapOf("Referer" to embedUrl), timeout = 15L).text
             val playerUrl = CimaClubParser.swishPlayerUrl(swishHtml) ?: return false
             val playerHtml = app.get(playerUrl, headers = mapOf("Referer" to dataSrc), timeout = 15L).text
-            val unpacked = MyCimaServers.unpackPackedJs(playerHtml) ?: return false
+            val unpacked = PackedJs.unpackPackedJs(playerHtml) ?: return false
             val links = CimaClubParser.vcdnLinks(unpacked)
             if (links.isEmpty()) return false
             for ((key, link) in links) {

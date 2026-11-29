@@ -12,14 +12,17 @@ import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
 
-/** User-facing on/off switch, stored in plain SharedPreferences. Default: on. */
+/** User-facing on/off switch, stored in plain SharedPreferences. Default: off (each site keeps its own servers). */
 object CrossServerSettings {
     private const val PREFS = "kemo_plugin_prefs"
     private const val KEY = "cross_servers_enabled"
     @Volatile var appContext: Context? = null
 
+    /** Each site shows only its own servers unless the user turns merging on. */
+    const val DEFAULT_ENABLED = false
+
     fun isEnabled(): Boolean =
-        appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.getBoolean(KEY, true) ?: true
+        appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.getBoolean(KEY, DEFAULT_ENABLED) ?: DEFAULT_ENABLED
 
     fun setEnabled(value: Boolean) {
         appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putBoolean(KEY, value)?.apply()
@@ -41,7 +44,7 @@ object CrossServers {
     private const val SEARCH_CANDIDATES = 5
 
     /** Providers that stay independent: they neither search other sites nor appear as a sibling. */
-    private val isolated = setOf("MyCima Kemo")
+    private val isolated = setOf("MyCima Kemo", "Cima Club", "GetCima Kemo")
 
     fun isIsolated(name: String) = name in isolated
 

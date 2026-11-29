@@ -28,7 +28,7 @@ class TwoEmbedExtractor : ExtractorApi() {
             val swish = app.get(dataSrc, headers = mapOf("Referer" to url), timeout = 15L).text
             val playerUrl = CimaClubParser.swishPlayerUrl(swish) ?: return@runCatching
             val html = app.get(playerUrl, headers = mapOf("Referer" to dataSrc), timeout = 15L).text
-            val unpacked = MyCimaServers.unpackPackedJs(html) ?: return@runCatching
+            val unpacked = PackedJs.unpackPackedJs(html) ?: return@runCatching
             val hdrs = mapOf("Referer" to playerUrl)
             for ((key, link) in CimaClubParser.vcdnLinks(unpacked)) {
                 if (!HlsProbe.passes(link, hdrs)) continue
