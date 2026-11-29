@@ -679,7 +679,12 @@ class FaselHDProvider : MainAPI() {
         val js = buildJwProbeJs()
         webView.evaluateJavascript(js, null)
     }
-    private suspend fun resolveHost(): String {
+    private val hostMutex = Mutex()
+
+    private suspend fun resolveHost(): String = hostMutex.withLock { resolveHostLocked() }
+
+    // v57: one resolve at a time (the home page asks from ~10 rows at once), and re-check the cache inside the lock.
+    private suspend fun resolveHostLocked(): String {
         resolvedHost?.let { return it }
         val hosts = listOf(
             mainUrl,
@@ -689,23 +694,44 @@ class FaselHDProvider : MainAPI() {
             "https://web31818x.faselhdx.bid"
         ).distinct()
 
-        for (host in hosts) {
-            try {
-                println("FaselHD: Trying to resolve host: $host")
-                val resp = app.get(host, allowRedirects = true, timeout = 5)
-                if (resp.isSuccessful) {
-                    val uri = java.net.URL(resp.url.trimEnd('/'))
-                    resp.okhttpResponse.close()
-                    val resolved = "${uri.protocol}://${uri.host}"
-                    println("FaselHD: Host resolved successfully to $resolved")
-                    mainUrl = resolved
-                    resolvedHost = resolved
-                    return resolved
+        // v56: race all hosts at once (first success wins, the rest are cancelled). The old
+        // sequential loop could burn 5 s per dead host (~25 s) before the first page opened.
+        val winner = kotlinx.coroutines.CompletableDeferred<String?>()
+        val found: String? = try {
+            kotlinx.coroutines.coroutineScope {
+                val jobs = hosts.map { host ->
+                    launch {
+                        try {
+                            val resp = app.get(host, allowRedirects = true, timeout = 5)
+                            if (resp.isSuccessful) {
+                                val uri = java.net.URL(resp.url.trimEnd('/'))
+                                resp.okhttpResponse.close()
+                                winner.complete("${uri.protocol}://${uri.host}")
+                            } else {
+                                resp.okhttpResponse.close()
+                            }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Throwable) {
+                            println("FaselHD: Failed to resolve host $host: ${e.message}")
+                        }
+                    }
                 }
-                resp.okhttpResponse.close()
-            } catch (e: Throwable) {
-                println("FaselHD: Failed to resolve host $host: ${e.message}")
+                launch { jobs.forEach { it.join() }; winner.complete(null) }
+                val r = winner.await()
+                coroutineContext[kotlinx.coroutines.Job]?.children?.forEach { it.cancel() }
+                r
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            null
+        }
+        if (found != null) {
+            println("FaselHD: Host resolved successfully to $found")
+            mainUrl = found
+            resolvedHost = found
+            return found
         }
         return mainUrl
     }
@@ -779,6 +805,20 @@ class FaselHDProvider : MainAPI() {
             println("FaselHD: Plain GET failed or blocked, trying WebViewResolver for $url")
             mutex.withLock {
                 try {
+                    // v57: callers queued behind the gate retry a plain GET first: the caller ahead of
+                    // them has usually just solved Cloudflare and refreshed the shared cookies, so no
+                    // second WebView is needed for each queued request.
+                    try {
+                        val again = app.get(url, headers = finalHeaders, timeout = 10)
+                        val againDoc = again.document
+                        if (again.isSuccessful && !isBlocked(againDoc)) {
+                            println("FaselHD: Cookies already refreshed, plain GET ok for $url")
+                            return@runCatching againDoc
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                    }
                     // We must NOT match the main URL, otherwise WebViewResolver stops immediately before Cloudflare runs.
                     // We match a resource that is ONLY loaded after Cloudflare is bypassed (like the CDN or WP content).
                     val resolver = WebViewResolver(Regex("faselhdcdn|wp-content|gstatic"))
@@ -790,13 +830,12 @@ class FaselHDProvider : MainAPI() {
                     val cfRes = app.get(
                         url,
                         headers = finalHeaders,
-                        timeout = 120
+                        timeout = 60
                     )
                     val cfDoc = cfRes.document
                     println("FaselHD: WebViewResolver secondary request status=${cfRes.code} for $url")
                     
                     if (cfRes.isSuccessful) {
-                        delay(2000)
                         if (!isBlocked(cfDoc)) {
                             println("FaselHD: WebViewResolver successfully bypassed for $url")
                             return@runCatching cfDoc
@@ -1575,8 +1614,8 @@ class FaselHDProvider : MainAPI() {
                     allEpisodes.addAll(eps)
                 } else {
                     println("FaselHD Debug: fetching ${seasons.distinctBy { it.url }.size} seasons concurrently")
-                    val deferreds = seasons.distinctBy { it.url }.map { season ->
-                        ioScope.async {
+                    val deferreds = kotlinx.coroutines.coroutineScope { seasons.distinctBy { it.url }.map { season ->
+                        async {
                             try {
                                 val sDoc = if (season.url == pageUrl) doc else safeGet(season.url, pageUrl)
                                 if (sDoc != null) {
@@ -1588,12 +1627,14 @@ class FaselHDProvider : MainAPI() {
                                     println("FaselHD Debug: failed to load doc for season ${season.seasonNumber}")
                                     emptyList()
                                 }
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
                             } catch (e: Throwable) {
                                 println("FaselHD Debug: Error fetching season ${season.seasonNumber}: ${e.message}")
                                 emptyList()
                             }
                         }
-                    }
+                    } }
                     val results = deferreds.awaitAll()
                     results.forEach { allEpisodes.addAll(it) }
                 }
@@ -1796,7 +1837,7 @@ class FaselHDProvider : MainAPI() {
             }
 
             if (index > 0) {
-                val delayMs = if (index == 1) 1_500L else 3_000L
+                val delayMs = if (index == 1) 500L else 1_000L
                 Log.i("FaselHD", "CANDIDATE-DELAY ${delayMs}ms before candidate $index")
                 delay(delayMs)
             }
