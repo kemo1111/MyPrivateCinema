@@ -2,7 +2,11 @@ package com.example
 
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import org.jsoup.nodes.Document
@@ -261,7 +265,9 @@ class MyCimaProvider : MainAPI() {
                     ).text
                     val links = MyCimaServers.artLinks(html)
                     if (links.isEmpty()) {
-                        loadExtractor(serverUrl, data, subtitleCallback, callback)
+                        // No videoUrl in the ArtPlayer page: try an extractor, then the app WebView.
+                        loadExtractor(serverUrl, data, subtitleCallback, callback) ||
+                            WebEmbedResolver.sniff("MyCima", "web edn", serverUrl, data, callback)
                     } else {
                         for ((quality, label, linkUrl) in links) {
                             val type = if (linkUrl.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
@@ -302,6 +308,8 @@ class MyCimaProvider : MainAPI() {
                         WebEmbedResolver.sniff("MyCima", "web " + (runCatching { java.net.URI(serverUrl).host }.getOrNull() ?: "server"), serverUrl, data, callback))
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             false
         }
@@ -396,24 +404,34 @@ class MyCimaProvider : MainAPI() {
         // كله مهلة Cloudstream بينما السيرفرات الأخرى نجحت أصلاً.
         // التوازي يختصر ذلك إلى زمن جلبة واحدة تقريباً، ويعطي كل بصمة
         // فرصة متساوية بدلاً من ترتيب ثابت.
-        val pages = try {
+        val page: String? = try {
             coroutineScope {
-                (0 until MyCimaServers.OKSTREAM_FETCH_ATTEMPTS).map { attempt ->
+                val winner = CompletableDeferred<String?>()
+                val attempts = (0 until MyCimaServers.OKSTREAM_FETCH_ATTEMPTS).map { attempt ->
                     async {
-                        try {
+                        val text = try {
                             val headers = if (attempt == 0) MyCimaServers.OKSTREAM_EMBED_HEADERS
                                 else MyCimaServers.OKSTREAM_MINIMAL_HEADERS
                             app.get(embedUrl, headers = headers, timeout = MyCimaServers.OKSTREAM_ATTEMPT_TIMEOUT).text
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (_: Exception) {
                             null
                         }
+                        if (text != null && !MyCimaServers.isOkstreamRestricted(text)) winner.complete(text)
                     }
-                }.awaitAll()
+                }
+                // First usable page wins and the other fetches are cancelled; all failing gives null.
+                val job = async { attempts.forEach { it.await() }; winner.complete(null) }
+                val result = winner.await()
+                job.cancel(); attempts.forEach { it.cancel() }
+                result
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
-            emptyList<String?>()
+            null
         }
-        val page = pages.firstOrNull { it != null && !MyCimaServers.isOkstreamRestricted(it) }
         if (page == null) {
             return okstreamFallback(embedUrl, subtitleCallback, callback)
         }
@@ -461,30 +479,35 @@ class MyCimaProvider : MainAPI() {
         } catch (_: Exception) {
             emptyList()
         }
-        var found = false
-        servers.amap { serverUrl ->
-            try {
-                if (resolveServer(serverUrl, data, subtitleCallback, callback)) found = true
-            } catch (_: Exception) {
-            }
-        }
+        val found = AtomicBoolean(false)
         val downloads = try {
             MyCimaParser.downloadLinks(doc)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             emptyList()
         }
-        for ((url, label) in downloads) {
+        // Direct files (secure_stream, .mp4/.m3u8) need no network call: offer them first, so a slow
+        // watch server can never delay them. Quality comes from the label (720p HD -> 720).
+        val (direct, hosted) = downloads.partition { (url, _) -> url.contains("secure_stream") || MyCimaServers.isDirectMedia(url) }
+        for ((url, label) in direct) {
+            callback(
+                newExtractorLink("MyCima", label, url, if (url.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO) {
+                    this.referer = data
+                    this.quality = MyCimaParser.qualityOf(label) ?: Qualities.Unknown.value
+                }
+            )
+            found.set(true)
+        }
+        // Watch servers and non-direct download hosts resolve side by side; one failing never stops the rest.
+        (servers + hosted.map { it.first }).distinct().amap { serverUrl ->
             try {
-                callback(
-                    newExtractorLink("MyCima", label, url, ExtractorLinkType.VIDEO) {
-                        this.referer = data
-                        this.quality = Qualities.Unknown.value
-                    }
-                )
-                found = true
+                if (resolveServer(serverUrl, data, subtitleCallback, callback)) found.set(true)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
             }
         }
-        return found
+        return found.get()
     }
 }
