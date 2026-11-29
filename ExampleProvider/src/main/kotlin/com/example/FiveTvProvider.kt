@@ -12,7 +12,7 @@ import org.jsoup.nodes.Document
 import java.net.URLEncoder
 import java.util.concurrent.atomic.AtomicBoolean
 
-class FiveTvProvider : MainAPI() {
+open class FiveTvProvider : MainAPI() {
     override var mainUrl = "https://5tv.lol"
     override var name = "5TV Kemo"
     override val hasMainPage = true
