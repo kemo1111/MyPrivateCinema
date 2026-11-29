@@ -31,6 +31,9 @@ object WebEmbedResolver {
     private val MPD_RE = Regex("""\.mpd(\?|#|$)""", RegexOption.IGNORE_CASE)
     private val JUNK = Regex(JUNK_PATTERN, RegexOption.IGNORE_CASE)
 
+    /** Junk is judged on the URL path only: a token or "?preview=0" in the query must not reject a real stream. */
+    private fun isJunk(url: String): Boolean = JUNK.containsMatchIn(url.substringBefore('?').substringBefore('#'))
+
     /** Link type from the URL path, not from a substring anywhere in the query. */
     fun mediaKind(url: String): String {
         val path = url.substringBefore('#').substringBefore('?')
@@ -52,7 +55,7 @@ object WebEmbedResolver {
         (function(){
           try{ if(navigator.serviceWorker){ navigator.serviceWorker.register=function(){return Promise.reject(new Error('off'))}; } }catch(e){}
           var sel=['.jw-icon-display','.jw-display-icon-container','.vjs-big-play-button','.plyr__control--overlaid','.play-button','#play','button[aria-label*="play" i]','video'];
-          function tap(){ var v0=document.querySelector('video'); if(v0&&!v0.paused&&v0.currentTime>0) return; sel.forEach(function(q){ document.querySelectorAll(q).forEach(function(e){ try{ if(e.tagName==='VIDEO'){e.muted=true;e.play&&e.play();} else {e.click();} }catch(x){} }); }); }
+          function tap(){ var v0=document.querySelector('video'); if(v0&&!v0.paused&&v0.currentTime>0) return; sel.forEach(function(q){ document.querySelectorAll(q).forEach(function(e){ try{ if(e.tagName==='VIDEO'){e.muted=true;var pp=e.play&&e.play();if(pp&&pp.catch)pp.catch(function(){});} else {e.click();} }catch(x){} }); }); }
           tap(); setTimeout(tap,1500); setTimeout(tap,4000); setTimeout(tap,8000);
         })();
     """.trimIndent()
@@ -66,21 +69,21 @@ object WebEmbedResolver {
      */
     const val BRIDGE_MARKER = "https://cs-bridge.invalid/b?u="
     val INTERCEPT = Regex(
-        """^(?!.*$JUNK_PATTERN).*(\.(m3u8|mp4|mpd)(\?|#|$)|cs-bridge\.invalid/b\?u=)""",
+        """^(?![^?#]*$JUNK_PATTERN).*(\.(m3u8|mp4|mpd)(\?|#|$)|cs-bridge\.invalid/b\?u=)""",
         RegexOption.IGNORE_CASE
     )
     private val BRIDGE_MEDIA = Regex("""\.(m3u8|mp4|mpd)(\?|#|$)""", RegexOption.IGNORE_CASE)
 
     /** Pure matcher: does this URL (from a fetch/XHR call) look like a real playlist or video file? */
     fun isBridgeMedia(url: String): Boolean =
-        url.startsWith("http", ignoreCase = true) && BRIDGE_MEDIA.containsMatchIn(url) && !JUNK.containsMatchIn(url)
+        url.startsWith("http", ignoreCase = true) && BRIDGE_MEDIA.containsMatchIn(url) && !isJunk(url)
 
     /** Real URL carried by a bridge marker request, or null if this is not a marker or carries junk. */
     fun unwrapBridge(url: String): String? {
-        val i = url.indexOf(BRIDGE_MARKER)
+        val i = url.indexOf(BRIDGE_MARKER, ignoreCase = true)
         if (i < 0) return null
         val raw = url.substring(i + BRIDGE_MARKER.length).substringBefore('&')
-        val dec = runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrNull() ?: return null
+        val dec = runCatching { java.net.URLDecoder.decode(raw.replace("+", "%2B"), "UTF-8") }.getOrNull() ?: return null
         return dec.takeIf { isBridgeMedia(it) }
     }
 
@@ -101,7 +104,7 @@ object WebEmbedResolver {
         })();
     """.trimIndent()
 
-    fun isMedia(url: String): Boolean = MEDIA.containsMatchIn(url) && !JUNK.containsMatchIn(url)
+    fun isMedia(url: String): Boolean = MEDIA.containsMatchIn(url) && !isJunk(url)
 
     /** Hosts that only exist as JS players: the ones worth a WebView attempt. */
     private val JS_HOSTS = listOf(
@@ -185,7 +188,8 @@ object WebEmbedResolver {
                         val bridged = unwrapBridge(rawUrl)
                         val media = bridged ?: rawUrl.takeIf { isMedia(it) } ?: return@mapNotNull null
                         Triple(media, c.headers.toMap(), bridged != null)
-                    }.distinctBy { it.first }
+                    }.sortedBy { it.third } // direct requests (real headers) before bridged beacons
+                        .distinctBy { it.first }
                         .sortedBy { (u, _, _) -> when (mediaKind(u)) { "m3u8" -> 0; "mpd" -> 1; else -> 2 } }
                 } catch (e: CancellationException) {
                     throw e
@@ -204,7 +208,7 @@ object WebEmbedResolver {
             callback(newExtractorLink(source, label, url, mediaType(url)) {
                 this.referer = hdrs["Referer"].orEmpty()
                 this.quality = Qualities.Unknown.value
-                this.headers = hdrs
+                this.headers = hdrs - "Referer"
             })
             return true
         }

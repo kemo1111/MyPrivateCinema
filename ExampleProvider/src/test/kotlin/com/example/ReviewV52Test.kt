@@ -57,3 +57,15 @@ class ReviewV52Test {
         assertEquals("https://a.com/a.m3u8", WebEmbedResolver.unwrapBridge(marker("https://a.com/a.m3u8") + "&junk=1"))
     }
 }
+
+class NeonV53Test {
+    private fun marker(u: String) = WebEmbedResolver.BRIDGE_MARKER + java.net.URLEncoder.encode(u, "UTF-8")
+    @Test fun junkOnlyInPath() {
+        assertTrue(WebEmbedResolver.isMedia("https://cdn.x/hls/master.m3u8?preview=0&token=banner123"))
+        assertFalse(WebEmbedResolver.isMedia("https://cdn.x/preview/master.m3u8"))
+        assertTrue(WebEmbedResolver.INTERCEPT.containsMatchIn("https://cdn.x/hls/master.m3u8?preview=0"))
+        assertFalse(WebEmbedResolver.INTERCEPT.containsMatchIn("https://cdn.x/preview/clip.mp4"))
+        assertEquals("https://cdn.x/a.m3u8?t=a+b", WebEmbedResolver.unwrapBridge(marker("https://cdn.x/a.m3u8?t=a+b")))
+        assertEquals("https://cdn.x/a.m3u8?preview=0", WebEmbedResolver.unwrapBridge(marker("https://cdn.x/a.m3u8?preview=0")))
+    }
+}
