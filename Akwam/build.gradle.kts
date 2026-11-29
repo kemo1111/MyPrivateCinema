@@ -5,7 +5,7 @@ version = 1
 val sharedSrc = layout.buildDirectory.dir("shared-src")
 val syncShared = tasks.register<Sync>("syncSharedSources") {
     filteringCharset = "UTF-8"
-    from("../ExampleProvider/src/main/kotlin/com/example") {
+    from("../shared/kotlin/com/example") {
         include("AkwamProvider.kt", "StreamRubyExtractor.kt", "CrossServers.kt")
         filter { line -> line.replace("override var name = \"Akwam Kemo\"", "override var name = \"Akwam\"") }
     }

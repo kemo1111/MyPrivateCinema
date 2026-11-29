@@ -4,7 +4,7 @@ version = 1
 
 val sharedSrc = layout.buildDirectory.dir("shared-src")
 val syncShared = tasks.register<Sync>("syncSharedSources") {
-    from("../ExampleProvider/src/main/kotlin/com/example") {
+    from("../shared/kotlin/com/example") {
         include("FiveTvProvider.kt", "FiveTvParser.kt", "WebEmbedResolver.kt", "HlsProbe.kt")
     }
     into(sharedSrc.map { it.dir("com/example") })
