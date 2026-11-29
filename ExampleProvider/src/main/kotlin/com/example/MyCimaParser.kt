@@ -44,8 +44,20 @@ object MyCimaParser {
 
     fun firstInt(s: String): Int? = Regex("""\d+""").find(s)?.value?.toIntOrNull()
 
+    private val yearInParens = Regex("""\(\s*(19\d{2}|20\d{2})\s*\)""")
+    private val yearAny = Regex("""\b(19\d{2}|20\d{2})\b""")
+    private val qualityRe = Regex("""(2160|1080|720|480|360|240)""")
+
+    /** The release year, not the first number (series titles carry the episode number first). */
+    fun extractYear(s: String): Int? =
+        yearInParens.find(s)?.groupValues?.get(1)?.toIntOrNull()
+            ?: yearAny.findAll(s).lastOrNull()?.groupValues?.get(1)?.toIntOrNull()
+
+    /** 2160/1080/720/480/360/240 found in a label, else null (unknown). */
+    fun qualityOf(label: String): Int? = qualityRe.find(label)?.value?.toIntOrNull()
+
     private fun clean(full: String, year: Int?): String =
-        full.replace(if (year != null) "($year)" else "", "").replace(noise, "").trim()
+        full.replace(yearInParens, "").replace(noise, "").trim()
 
     /** Which template served this page. Checked in this order because a
      * Wecima page never contains pm-video-thumb, while a Melody page never
@@ -74,7 +86,7 @@ object MyCimaParser {
         if (href.isBlank()) return null
         val full = a.attr("title").ifBlank { a.selectFirst("strong")?.text().orEmpty() }
         if (full.isBlank()) return null
-        val year = firstInt(full)
+        val year = extractYear(full)
         val poster = posterFrom(el)
         val kind = el.selectFirst("span.mc-card-type")?.text()
             ?: el.selectFirst("strong small")?.text().orEmpty()
@@ -103,7 +115,7 @@ object MyCimaParser {
             el.parent()?.selectFirst("div.caption h3 a")?.text().orEmpty()
         }.ifBlank { el.selectFirst("img")?.attr("alt").orEmpty() }
         if (full.isBlank()) return null
-        val year = firstInt(full)
+        val year = extractYear(full)
         val poster = el.selectFirst("img")?.attr("abs:src")?.ifBlank { null }
             ?: el.selectFirst("img")?.attr("src")?.ifBlank { null }
             ?: el.selectFirst("img")?.attr("data-src")?.ifBlank { null }
@@ -121,7 +133,7 @@ object MyCimaParser {
         val raw = doc.selectFirst("div.Title--Content--Single-begin h1")?.text()
             ?: doc.selectFirst("meta[property=og:title]")?.attr("content")
             ?: "بدون عنوان"
-        val year = firstInt(raw)
+        val year = extractYear(raw)
         // Prefer the real poster: on mycima.house og:image is just the site
         // favicon, while meta thumbnailUrl holds the title poster.
         val poster = doc.selectFirst("meta[itemprop=thumbnailUrl]")?.attr("content")?.ifBlank { null }
@@ -146,7 +158,7 @@ object MyCimaParser {
         val raw = doc.selectFirst("meta[property=og:title]")?.attr("content")?.ifBlank { null }
             ?: doc.selectFirst("title")?.text()?.substringBefore(" - ")?.ifBlank { null }
             ?: "بدون عنوان"
-        val year = firstInt(raw)
+        val year = extractYear(raw)
         val poster = doc.selectFirst("meta[property=og:image]")?.attr("content")?.ifBlank { null }
         val plot = doc.selectFirst("div[itemprop=description]")?.text()?.ifBlank { null }
             ?: doc.selectFirst("meta[property=og:description]")?.attr("content")?.ifBlank { null }
@@ -165,9 +177,22 @@ object MyCimaParser {
      * button.mc-server-btn[data-url]. Both are accepted. Melody embed.php
      * iframes are included too, so the union works on either template. */
     fun servers(doc: Document): List<String> =
-        (doc.select("li[data-watch], button.mc-server-btn[data-url]").map {
+        (doc.select("[data-watch], button.mc-server-btn[data-url]").map {
             it.attr("data-watch").ifBlank { it.attr("data-url") }.trim()
-        } + serversMelody(doc)).filter { it.startsWith("http") }.distinct()
+        } + serversMelody(doc) + frameServers(doc))
+            .map { if (it.startsWith("//")) "https:$it" else it }
+            .filter { it.startsWith("http") }.distinct()
+
+    private val NON_MEDIA_HOST = Regex("""(t\.me/|telegram\.|facebook\.com|fb\.com|twitter\.com|instagram\.com|whatsapp\.com|play\.google\.com|apps\.apple\.com)""", RegexOption.IGNORE_CASE)
+    private val AD_HOST = Regex("""(doubleclick|googlesyndication|googletagmanager|adsterra|histats|popads|/ads?/|banner)""", RegexOption.IGNORE_CASE)
+
+    /** Player iframes the page itself carries (src or lazy data-src), minus ads. */
+    fun frameServers(doc: Document): List<String> =
+        doc.select("iframe[data-src], iframe[src]").mapNotNull {
+            // Empty src would resolve to the page URL itself, so require a raw value first.
+            val raw = it.attr("data-src").ifBlank { it.attr("src") }.trim()
+            if (raw.isEmpty()) null else (it.absUrl(if (it.hasAttr("data-src") && it.attr("data-src").isNotBlank()) "data-src" else "src").ifBlank { raw })
+        }.filter { it.startsWith("http") && !AD_HOST.containsMatchIn(it) }.distinct()
 
     /** Direct download servers ("سيرفرات التحميل"): links with
      * secure_stream= in the Download section. Each URL 302-redirects
@@ -179,16 +204,25 @@ object MyCimaParser {
      * from /download/ instead of /watch/, i.e. a fallback mirror,
      * not a different encode. It is still returned: it is a server
      * the site itself lists, and it plays even if /watch/ ever fails. */
-    fun downloadLinks(doc: Document): List<Pair<String, String>> =
-        doc.select("a[href*=secure_stream]").mapNotNull { el ->
+    fun downloadLinks(doc: Document): List<Pair<String, String>> {
+        // secure_stream links, plus every other link in a download section (any host/quality).
+        val els = (doc.select("a[href*=secure_stream]") +
+            doc.select("[class*=ownload] a[href], [id*=ownload] a[href], a:has(quality), a:has(resolution)")).distinct()
+        return els.mapNotNull { el ->
             val url = el.attr("abs:href").ifBlank { el.attr("href") }.trim()
-            if (!url.startsWith("http")) return@mapNotNull null
+            if (!url.startsWith("http") || AD_HOST.containsMatchIn(url) || NON_MEDIA_HOST.containsMatchIn(url)) return@mapNotNull null
+            // A link back to the site's own pages is navigation, not a server (secure_stream is the site's own file gateway).
+            val pageHost = runCatching { java.net.URI(doc.location().ifBlank { doc.baseUri() }).host }.getOrNull()
+            val urlHost = runCatching { java.net.URI(url).host }.getOrNull()
+            if (!url.contains("secure_stream") && pageHost != null && pageHost == urlHost) return@mapNotNull null
             val quality = el.selectFirst("quality")?.text()?.trim().orEmpty()
             val res = el.selectFirst("resolution")?.text()?.trim().orEmpty()
-            val label = listOf(quality, res).filter { it.isNotBlank() }
-                .joinToString(" ").ifBlank { "تحميل مباشر" }
+            val host = runCatching { java.net.URI(url).host.orEmpty().removePrefix("www.") }.getOrDefault("")
+            val label = listOf(quality, res).filter { it.isNotBlank() }.joinToString(" ")
+                .ifBlank { el.text().trim().takeIf { it.isNotBlank() && it.length <= 40 } ?: host.ifBlank { "تحميل مباشر" } }
             url to label
         }.distinctBy { it.first }
+    }
 
     /** Melody servers: the watch page embeds one player iframe,
      * embed.php?vid=... . The provider then fetches that page and tries

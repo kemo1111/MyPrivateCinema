@@ -146,7 +146,7 @@ object MyCimaServers {
      * segment ends in .mp4 / .m3u8, query included): such a target is
      * played directly instead of going through loadExtractor. */
     fun isDirectMedia(url: String): Boolean {
-        val last = url.substringAfterLast('/')
+        val last = url.substringAfterLast('/').lowercase()
         return last.contains(".mp4") || last.contains(".m3u8")
     }
 
@@ -275,8 +275,10 @@ object MyCimaServers {
     fun okstreamMediaUrl(unpacked: String): String? {
         val fromSources = Regex("""file\s*:\s*["']([^"']+)["']""")
             .find(unpacked)?.groupValues?.getOrNull(1)
-        if (fromSources != null && fromSources.startsWith("http")) return fromSources
-        return Regex("""https?://[^\s"\\]+\.(?:m3u8|mp4)(?:[?#][^\s"\\]*)?""")
+        if (fromSources != null && fromSources.startsWith("http") &&
+            !Regex("""\.(vtt|srt|jpg|jpeg|png|webp|gif)(\?|#|$)""", RegexOption.IGNORE_CASE).containsMatchIn(fromSources)
+        ) return fromSources
+        return Regex("""https?://[^\s"'\\]+\.(?:m3u8|mp4)(?:[?#][^\s"'\\]*)?""")
             .find(unpacked)?.value
     }
 
@@ -333,6 +335,8 @@ object MyCimaServers {
         // with different headers is clearly the right move.
         if (html.contains("Just a moment")) return true
         if (html.contains("cf-turnstile") || html.contains("Attention Required")) return true
-        return !html.contains("eval(function(p,a,c,k,e,d)")
+        // A page is usable if it has the packed player, or plain (unpacked) media sources.
+        val plainMedia = Regex("""(file\s*:\s*["']https?://|https?://[^\s"']+\.(m3u8|mp4))""").containsMatchIn(html)
+        return !(html.contains("eval(function(p,a,c,k,e,d)") || plainMedia)
     }
 }
