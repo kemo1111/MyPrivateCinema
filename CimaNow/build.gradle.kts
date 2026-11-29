@@ -5,7 +5,7 @@ version = 1
 val sharedSrc = layout.buildDirectory.dir("shared-src")
 val syncShared = tasks.register<Sync>("syncSharedSources") {
     filteringCharset = "UTF-8"
-    from("../ExampleProvider/src/main/kotlin/com/example") {
+    from("../shared/kotlin/com/example") {
         include("CimaNowProvider.kt", "CimaNowParser.kt", "CimaNowWatch.kt", "cf/CfChallengeDialog.kt", "cf/CfSession.kt", "cf/CloudStreamActivityLocator.kt")
         filter { line -> line.replace("override var name = \"Cima Now\"", "override var name = \"CimaNow\"") }
     }

@@ -5,7 +5,7 @@ version = 1
 val sharedSrc = layout.buildDirectory.dir("shared-src")
 val syncShared = tasks.register<Sync>("syncSharedSources") {
     filteringCharset = "UTF-8"
-    from("../ExampleProvider/src/main/kotlin/com/example") {
+    from("../shared/kotlin/com/example") {
         include("MyCimaProvider.kt", "MyCimaParser.kt", "MyCimaDomains.kt", "MyCimaGenres.kt", "ListingLoader.kt", "CimaClubParser.kt", "VidSrcExtractors.kt", "MultiEmbedExtractor.kt", "EmbedExtractors.kt", "HlsProbe.kt", "WebEmbedResolver.kt", "PackedJs.kt", "MyCimaServers.kt")
         filter { line -> line.replace("override var name = \"MyCima Kemo\"", "override var name = \"MyCima\"") }
     }
