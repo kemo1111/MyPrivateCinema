@@ -56,4 +56,40 @@ class FiveTvParserTest {
         assertEquals(480, FiveTvParser.parseQuality("HDCAM"))
         assertEquals(720, FiveTvParser.parseQuality("720p"))
     }
+
+    private fun raw(n: String) = javaClass.getResourceAsStream("/fivetv/$n")!!.readBytes().toString(Charsets.UTF_8)
+
+    @Test fun seriesEpisodes() {
+        val d = FiveTvParser.parseDetail(doc("series.html"), "$base/series/x/", base)
+        assertEquals(8, d.episodes.size)
+        assertEquals(1, d.episodes.first().season)
+        assertEquals(1, d.episodes.first().episode)
+        assertEquals(8, d.episodes.last().episode)
+        assertTrue(d.episodes.all { it.url.contains("/episode/") })
+        assertEquals(8, d.episodes.map { it.url }.distinct().size)
+    }
+
+    @Test fun episodePageHasServersAndIds() {
+        val s = FiveTvParser.parseWatchServers(doc("episode.html"), base)
+        assertEquals(2, s.size)
+        assertEquals(543560L, s[0].serverId)
+        assertEquals(543561L, s[1].serverId)
+        assertTrue(FiveTvParser.needsAccessUrl(s[1].url))
+        assertEquals(110165L, FiveTvParser.objectId(raw("episode.html")))
+        assertEquals(110103L, FiveTvParser.objectId(raw("movie.html")))
+    }
+
+    @Test fun accessHostsAndDownloadIds() {
+        assertTrue(FiveTvParser.needsAccessUrl("https://ultra4vid.cam/embed/x"))
+        assertFalse(FiveTvParser.needsAccessUrl("https://vidmoly.net/embed-x.html"))
+        val dl = FiveTvParser.parseDownloadServers(doc("watch.html"), base)
+        assertEquals(543574L, dl[0].dataId)
+        assertEquals(0L, dl.first { it.url.contains("dsvplay") }.dataId)
+    }
+
+    @Test fun accessJson() {
+        assertEquals("https://71stream.one/embed/a?ftv_exp=1&ftv_sig=b",
+            FiveTvParser.accessUrlFromJson("""{"success":true,"data":{"url":"https:\/\/71stream.one\/embed\/a?ftv_exp=1\u0026ftv_sig=b"}}"""))
+        assertNull(FiveTvParser.accessUrlFromJson("""{"success":false,"data":{"message":"x"}}"""))
+    }
 }
