@@ -18,6 +18,33 @@ class CimaNowProvider : MainAPI() {
     // about that (empty rows, never a crash).
     override var mainUrl = "https://cimanow.cc"
     override var name = "Cima Now"
+
+    // Per-provider Cloudflare session: only used when plain requests are
+    // challenged; the user solves the check in a small window (no auto-bypass).
+    private val cf = com.example.cf.CfSession("CimaNow")
+
+    /** Plain request first; if Cloudflare challenges it, ask the user once via the cf window. */
+    private suspend fun getText(url: String, headers: Map<String, String> = emptyMap(), timeout: Long = 15L): String {
+        if (cf.hasClearance(url)) {
+            val r = cf.get(url, headers, timeout)
+            if (r != null && r.code in 200..299) return r.body
+        }
+        val plain = try {
+            app.get(url, headers = headers, timeout = timeout)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        if (plain != null && plain.code in 200..299 && !cf.isChallenge(plain.code, plain.headers, plain.text)) return plain.text
+        val viaCf = cf.get(url, headers, timeout)
+        if (viaCf != null && viaCf.code in 200..299) return viaCf.body
+        return plain?.text ?: throw java.io.IOException("blocked")
+    }
+
+    private suspend fun getDoc(url: String, headers: Map<String, String> = emptyMap(), timeout: Long = 15L) =
+        org.jsoup.Jsoup.parse(getText(url, headers, timeout), url)
+
     override val hasMainPage = true
     override var lang = "ar"
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
@@ -99,7 +126,7 @@ class CimaNowProvider : MainAPI() {
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val (items, hasNext) = try {
-            parseListing(app.get(rowUrl(request.name, page), timeout = 15L).document, page)
+            parseListing(getDoc(rowUrl(request.name, page)), page)
         } catch (_: Exception) {
             emptyList<SearchResponse>() to false
         }
@@ -113,7 +140,7 @@ class CimaNowProvider : MainAPI() {
         return try {
             val q = query.trim().replace(" ", "%20")
             val url = if (page > 1) "$mainUrl/?s=$q&paged=$page" else "$mainUrl/?s=$q"
-            val (items, hasNext) = parseListing(app.get(url, timeout = 15L).document, page)
+            val (items, hasNext) = parseListing(getDoc(url), page)
             newSearchResponseList(items, hasNext)
         } catch (_: Exception) {
             newSearchResponseList(emptyList(), false)
@@ -129,7 +156,7 @@ class CimaNowProvider : MainAPI() {
 
     override suspend fun load(url: String): LoadResponse {
         return try {
-            val doc = app.get(url, timeout = 15L).document
+            val doc = getDoc(url)
             val d = CimaNowParser.detail(doc, url)
             if (d.isSeries || d.episodes.isNotEmpty()) {
                 val episodes = d.episodes.map { e ->
@@ -219,7 +246,7 @@ class CimaNowProvider : MainAPI() {
             // The gate redirects blocked requests to /home/; that
             // page is not an encrypted watch page, so decrypting it
             // returns null and we fall through to path 2 below.
-            app.get(watchingUrl, headers = mapOf("Referer" to data), timeout = 12L).text
+            getText(watchingUrl, mapOf("Referer" to data), 12L)
         } catch (_: Exception) {
             null
         }
@@ -246,11 +273,7 @@ class CimaNowProvider : MainAPI() {
                 }
                 servers.amap { server ->
                     try {
-                        val switchHtml = app.get(
-                            CimaNowWatch.switchUrl(mainUrl, server),
-                            headers = mapOf("Referer" to watchingUrl),
-                            timeout = 15L
-                        ).text
+                        val switchHtml = getText(CimaNowWatch.switchUrl(mainUrl, server), mapOf("Referer" to watchingUrl), 15L)
                         val embed = CimaNowWatch.iframeFromSwitch(switchHtml) ?: return@amap
                         if (resolveEmbed(embed, watchingUrl, server.name, subtitleCallback, callback)) found = true
                     } catch (_: Exception) {
@@ -271,11 +294,7 @@ class CimaNowProvider : MainAPI() {
             CimaNowWatch.KNOWN_SERVER_INDICES.amap { (index, name) ->
                 try {
                     val server = CimaNowWatch.Server(index, postId, name)
-                    val switchHtml = app.get(
-                        CimaNowWatch.switchUrl(mainUrl, server),
-                        headers = mapOf("Referer" to data),
-                        timeout = 15L
-                    ).text
+                    val switchHtml = getText(CimaNowWatch.switchUrl(mainUrl, server), mapOf("Referer" to data), 15L)
                     val embed = CimaNowWatch.iframeFromSwitch(switchHtml) ?: return@amap
                     if (resolveEmbed(embed, data, name, subtitleCallback, callback)) found = true
                 } catch (_: Exception) {
@@ -293,13 +312,13 @@ class CimaNowProvider : MainAPI() {
     private suspend fun wpJsonWithFallback(slug: String, referer: String): String? {
         val url = CimaNowWatch.wpJsonUrl(mainUrl, slug)
         val first = try {
-            app.get(url, headers = mapOf("Referer" to referer), timeout = 15L).text
+            getText(url, mapOf("Referer" to referer), 15L)
         } catch (_: Exception) {
             null
         }
         if (first != null && CimaNowWatch.postIdFromWpJson(first) != null) return first
         return try {
-            app.get(url, timeout = 15L).text
+            getText(url)
         } catch (_: Exception) {
             null
         }
