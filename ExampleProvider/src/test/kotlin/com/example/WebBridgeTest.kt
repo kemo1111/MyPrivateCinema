@@ -45,3 +45,11 @@ class WebBridgeTest {
         assertTrue(s.contains(WebEmbedResolver.BRIDGE_MARKER))
     }
 }
+
+class OkstreamHostTest {
+    @Test fun okstreamAndFastvipAreJsHosts() {
+        assertTrue(WebEmbedResolver.isJsEmbedHost("https://okstream.online/embed-7w6w417xxhd"))
+        assertTrue(WebEmbedResolver.isJsEmbedHost("https://fastvip.space/e/abc"))
+        assertFalse(WebEmbedResolver.isJsEmbedHost("https://mycima-my.com/?edn_player=x"))
+    }
+}

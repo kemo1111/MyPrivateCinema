@@ -81,7 +81,7 @@ object WebEmbedResolver {
     /** Hosts that only exist as JS players: the ones worth a WebView attempt. */
     private val JS_HOSTS = listOf(
         "vidsrc", "vid-src", "2embed", "vidlink", "videasy", "smashystream", "multiembed",
-        "embedwave", "autoembed", "vidspark", "embed-api", "vidrift", "nxsha", "vsembed"
+        "okstream", "fastvip", "embedwave", "autoembed", "vidspark", "embed-api", "vidrift", "nxsha", "vsembed"
     )
 
     fun isJsEmbedHost(url: String): Boolean {
@@ -107,7 +107,7 @@ object WebEmbedResolver {
                         timeout = timeoutMs - 3_000L
                     )
                     val req: Request = com.lagradost.nicehttp.requestCreator(
-                        "GET", embedUrl, headers = mapOf("Referer" to referer)
+                        "GET", embedUrl, headers = if (referer.isBlank()) emptyMap() else mapOf("Referer" to referer)
                     )
                     val (first, more) = resolver.resolveUsingWebView(req) { r -> r.url.toString().let { u -> isMedia(u) || unwrapBridge(u) != null } }
                     (listOfNotNull(first) + more).firstOrNull { it.url.toString().let { u -> isMedia(u) || unwrapBridge(u) != null } }
@@ -118,7 +118,7 @@ object WebEmbedResolver {
         val bridged = unwrapBridge(rawUrl)
         val url = bridged ?: rawUrl
         val probeHeaders = found.headers.toMap().filterKeys { it.equals("Referer", true) || it.equals("Origin", true) || it.equals("User-Agent", true) }
-            .let { if (it.keys.none { k -> k.equals("Referer", true) }) it + ("Referer" to embedUrl) else it }
+            .let { if (referer.isNotBlank() && it.keys.none { k -> k.equals("Referer", true) }) it + ("Referer" to embedUrl) else it }
         if (!HlsProbe.passes(url, probeHeaders)) {
             println("WebEmbedResolver: probe failed for $label ${java.net.URI(url).host}")
             return false
@@ -130,7 +130,7 @@ object WebEmbedResolver {
         }
         val hdrs = found.headers.toMap().filterKeys { it.equals("Referer", true) || it.equals("Origin", true) || it.equals("User-Agent", true) }
         callback(newExtractorLink(source, label, url, type) {
-            this.referer = embedUrl
+            this.referer = if (referer.isBlank()) "" else embedUrl
             this.quality = Qualities.Unknown.value
             this.headers = hdrs
         })
