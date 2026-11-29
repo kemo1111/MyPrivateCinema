@@ -249,7 +249,7 @@ class FiveTvProvider : MainAPI() {
 
         // The site's own script swaps 71Stream / Ult4Vid / Ultra4Vid tabs for a signed URL it fetches with
         // POST admin-ajax (action=ftv_71_access_url); the raw HTML URL has no signature and is refused.
-        suspend fun signed(url: String, id: Long, type: String): String? {
+        suspend fun signedOnce(id: Long, type: String): String? {
             if (objectId == null || id <= 0L) return null
             return runSafe<String?>(null) {
                 val ajax = "$base/wp-admin/admin-ajax.php"
@@ -273,6 +273,14 @@ class FiveTvProvider : MainAPI() {
             }
         }
 
+        suspend fun signed(url: String, id: Long, type: String): String? {
+            repeat(2) { attempt ->
+                signedOnce(id, type)?.let { return it }
+                if (attempt == 0) kotlinx.coroutines.delay(500L)
+            }
+            return null
+        }
+
         coroutineScope {
             for (srv in watchServers) {
                 launch {
@@ -284,6 +292,10 @@ class FiveTvProvider : MainAPI() {
                     if (ok) found.set(true)
                 }
             }
+        }
+        // Download rows run only AFTER every watch tab finished: both share the 2-slot WebView gate, and the
+        // many download rows were starving the real watch servers (sniff timeout includes the queue wait).
+        coroutineScope {
             for (dl in downloadServers) {
                 launch {
                     val label = listOf("تحميل", dl.name, dl.qualityLabel).filter { it.isNotBlank() }.joinToString(" ")
