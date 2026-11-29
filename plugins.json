@@ -1,0 +1,342 @@
+[
+    {
+        "iconUrl": "https://upload.wikimedia.org/wikipedia/commons/2/2f/Korduene_Logo.png",
+        "fileHash": "sha256-8b5a7ba38dbd8f4f7ede0a1566d5cfec7d5c8f194a89fd1e959e80adcc20098e",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/kemo1111/MyPrivateCinema",
+        "fileSize": 42829,
+        "status": 1,
+        "language": "ar",
+        "authors": [
+            "Kemo"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 1,
+        "internalName": "Aflaam",
+        "description": "Aflaam - \u0645\u0633\u062a\u0642\u0644",
+        "url": "https://raw.githubusercontent.com/kemo1111/MyPrivateCinema/builds/Aflaam.cs3",
+        "name": "Aflaam"
+    },
+    {
+        "iconUrl": "https://upload.wikimedia.org/wikipedia/commons/2/2f/Korduene_Logo.png",
+        "fileHash": "sha256-9bc16aab0e3c6a008bcb94a18bb40ddaead7ffb8b201810ff1499e5288c996b5",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/kemo1111/MyPrivateCinema",
+        "fileSize": 35272,
+        "status": 1,
+        "language": "ar",
+        "authors": [
+            "Kemo"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 1,
+        "internalName": "Akwam",
+        "description": "Akwam - \u0645\u0633\u062a\u0642\u0644",
+        "url": "https://raw.githubusercontent.com/kemo1111/MyPrivateCinema/builds/Akwam.cs3",
+        "name": "Akwam"
+    },
+    {
+        "iconUrl": "https://upload.wikimedia.org/wikipedia/commons/2/2f/Korduene_Logo.png",
+        "fileHash": "sha256-30199c950e2ff27c806260f10bdcb71df971b204836ac3bea6a746c0ef7256f4",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/kemo1111/MyPrivateCinema",
+        "fileSize": 40340,
+        "status": 1,
+        "language": "ar",
+        "authors": [
+            "Kemo"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 1,
+        "internalName": "ArabSeed",
+        "description": "ArabSeed - \u0645\u0633\u062a\u0642\u0644",
+        "url": "https://raw.githubusercontent.com/kemo1111/MyPrivateCinema/builds/ArabSeed.cs3",
+        "name": "ArabSeed"
+    },
+    {
+        "iconUrl": "https://upload.wikimedia.org/wikipedia/commons/2/2f/Korduene_Logo.png",
+        "fileHash": "sha256-3a3671880fd3e97ad504cfee78e2bcfc626e0bbcdc4a1e2415584eccd67fa15d",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/kemo1111/MyPrivateCinema",
+        "fileSize": 44542,
+        "status": 1,
+        "language": "ar",
+        "authors": [
+            "Kemo"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 1,
+        "internalName": "Cima4U",
+        "description": "Cima4U - \u0645\u0633\u062a\u0642\u0644",
+        "url": "https://raw.githubusercontent.com/kemo1111/MyPrivateCinema/builds/Cima4U.cs3",
+        "name": "Cima4U"
+    },
+    {
+        "iconUrl": "https://upload.wikimedia.org/wikipedia/commons/2/2f/Korduene_Logo.png",
+        "fileHash": "sha256-e9802a0f788f1ac51900bbddd8eeac697d7641116d20c9bb5a8daedac93a3672",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/kemo1111/MyPrivateCinema",
+        "fileSize": 81374,
+        "status": 1,
+        "language": "ar",
+        "authors": [
+            "Kemo"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 1,
+        "internalName": "CimaClub",
+        "description": "Cima Club - \u0645\u0633\u062a\u0642\u0644",
+        "url": "https://raw.githubusercontent.com/kemo1111/MyPrivateCinema/builds/CimaClub.cs3",
+        "name": "CimaClub"
+    },
+    {
+        "iconUrl": "https://upload.wikimedia.org/wikipedia/commons/2/2f/Korduene_Logo.png",
+        "fileHash": "sha256-5c4681c9576b271c672e11fb4abfa54efed7d95a9d3e4db6c0ae683be4d1f6a7",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/kemo1111/MyPrivateCinema",
+        "fileSize": 35547,
+        "status": 1,
+        "language": "ar",
+        "authors": [
+            "Kemo"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 1,
+        "internalName": "Cimamix",
+        "description": "Cimamix - \u0645\u0633\u062a\u0642\u0644",
+        "url": "https://raw.githubusercontent.com/kemo1111/MyPrivateCinema/builds/Cimamix.cs3",
+        "name": "Cimamix"
+    },
+    {
+        "iconUrl": "https://upload.wikimedia.org/wikipedia/commons/2/2f/Korduene_Logo.png",
+        "fileHash": "sha256-f8f7a142ba5e8aeb98430d20aa66f35afa720355c5979b35cc773887d19fb78e",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/kemo1111/MyPrivateCinema",
+        "fileSize": 63817,
+        "status": 1,
+        "language": "ar",
+        "authors": [
+            "Kemo"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 1,
+        "internalName": "CimaNow",
+        "description": "Cima Now - \u0645\u0633\u062a\u0642\u0644",
+        "url": "https://raw.githubusercontent.com/kemo1111/MyPrivateCinema/builds/CimaNow.cs3",
+        "name": "CimaNow"
+    },
+    {
+        "iconUrl": "https://upload.wikimedia.org/wikipedia/commons/2/2f/Korduene_Logo.png",
+        "fileHash": "sha256-724675edfea6dd6d87c600dc4a076b9dc9e0afcd4cd6ca1a706b67a540d368ff",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/kemo1111/MyPrivateCinema",
+        "fileSize": 29948,
+        "status": 1,
+        "language": "ar",
+        "authors": [
+            "Kemo"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 1,
+        "internalName": "CimaTime",
+        "description": "CimaTime - \u0645\u0633\u062a\u0642\u0644",
+        "url": "https://raw.githubusercontent.com/kemo1111/MyPrivateCinema/builds/CimaTime.cs3",
+        "name": "CimaTime"
+    },
+    {
+        "iconUrl": "https://upload.wikimedia.org/wikipedia/commons/2/2f/Korduene_Logo.png",
+        "fileHash": "sha256-f0cb59d3c53618055ced7e43a2876847529c043812f786ff06bd7f35511c9f28",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/kemo1111/MyPrivateCinema",
+        "fileSize": 39809,
+        "status": 1,
+        "language": "ar",
+        "authors": [
+            "Kemo"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 1,
+        "internalName": "EgyDead",
+        "description": "EgyDead - \u0645\u0633\u062a\u0642\u0644",
+        "url": "https://raw.githubusercontent.com/kemo1111/MyPrivateCinema/builds/EgyDead.cs3",
+        "name": "EgyDead"
+    },
+    {
+        "iconUrl": "https://upload.wikimedia.org/wikipedia/commons/2/2f/Korduene_Logo.png",
+        "fileHash": "sha256-998fc14f8d96f98af4c7d7ef0d2b39ddf1d6a7bffc53790921bbe13aa9e29076",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/kemo1111/MyPrivateCinema",
+        "fileSize": 117523,
+        "status": 1,
+        "language": "ar",
+        "authors": [
+            "Kemo"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 1,
+        "internalName": "FaselHD",
+        "description": "FaselHD - \u0645\u0633\u062a\u0642\u0644",
+        "url": "https://raw.githubusercontent.com/kemo1111/MyPrivateCinema/builds/FaselHD.cs3",
+        "name": "FaselHD"
+    },
+    {
+        "iconUrl": "https://upload.wikimedia.org/wikipedia/commons/2/2f/Korduene_Logo.png",
+        "fileHash": "sha256-ee36816d72a97560412da6de4f6c3059808df17c9711ba7fc8343cad74a45d13",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/kemo1111/MyPrivateCinema",
+        "fileSize": 60413,
+        "status": 1,
+        "language": "ar",
+        "authors": [
+            "Kemo"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 1,
+        "internalName": "FiveTv",
+        "description": "5TV (5tv.lol) - \u0645\u0633\u062a\u0642\u0644",
+        "url": "https://raw.githubusercontent.com/kemo1111/MyPrivateCinema/builds/FiveTv.cs3",
+        "name": "FiveTv"
+    },
+    {
+        "iconUrl": "https://upload.wikimedia.org/wikipedia/commons/2/2f/Korduene_Logo.png",
+        "fileHash": "sha256-78cf2ff6fdc46ab0d573b01cd24ac68e3b324a028e4c24bcf5d0eefd058b87c2",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/kemo1111/MyPrivateCinema",
+        "fileSize": 27281,
+        "status": 1,
+        "language": "ar",
+        "authors": [
+            "Kemo"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 1,
+        "internalName": "GetCima",
+        "description": "GetCima - \u0645\u0633\u062a\u0642\u0644",
+        "url": "https://raw.githubusercontent.com/kemo1111/MyPrivateCinema/builds/GetCima.cs3",
+        "name": "GetCima"
+    },
+    {
+        "iconUrl": "https://upload.wikimedia.org/wikipedia/commons/2/2f/Korduene_Logo.png",
+        "fileHash": "sha256-e426ab919ebd1ffbf91f70dbe091b54de4e544bf040f778fc5a22cdace6e04b7",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/kemo1111/MyPrivateCinema",
+        "fileSize": 107292,
+        "status": 1,
+        "language": "ar",
+        "authors": [
+            "Kemo"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 1,
+        "internalName": "MyCima",
+        "description": "MyCima - \u0645\u0633\u062a\u0642\u0644",
+        "url": "https://raw.githubusercontent.com/kemo1111/MyPrivateCinema/builds/MyCima.cs3",
+        "name": "MyCima"
+    },
+    {
+        "iconUrl": "https://upload.wikimedia.org/wikipedia/commons/2/2f/Korduene_Logo.png",
+        "fileHash": "sha256-f83b5ace22aa10290de8406b123266c77e97c167ce4693c8e50bbd233e3f819e",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/kemo1111/MyPrivateCinema",
+        "fileSize": 33804,
+        "status": 1,
+        "language": "ar",
+        "authors": [
+            "Kemo"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 1,
+        "internalName": "Shahid4u",
+        "description": "Shahid4U - \u0645\u0633\u062a\u0642\u0644",
+        "url": "https://raw.githubusercontent.com/kemo1111/MyPrivateCinema/builds/Shahid4u.cs3",
+        "name": "Shahid4u"
+    },
+    {
+        "iconUrl": "https://upload.wikimedia.org/wikipedia/commons/2/2f/Korduene_Logo.png",
+        "fileHash": "sha256-f5ec44532d5eba8d8bbe2c51484539098a85633269ec3f06bf746b23f6713775",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/kemo1111/MyPrivateCinema",
+        "fileSize": 31690,
+        "status": 1,
+        "language": "ar",
+        "authors": [
+            "Kemo"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 1,
+        "internalName": "TopCinema",
+        "description": "TopCinema - \u0645\u0633\u062a\u0642\u0644",
+        "url": "https://raw.githubusercontent.com/kemo1111/MyPrivateCinema/builds/TopCinema.cs3",
+        "name": "TopCinema"
+    },
+    {
+        "iconUrl": "https://raw.githubusercontent.com/Abodabodd/Oldarabrepo/refs/heads/main/img/IMG_%D9%A2%D9%A0%D9%A2%D9%A5%D9%A1%D9%A2%D9%A0%D9%A6_%D9%A1%D9%A7%D9%A2%D9%A6%D9%A1%D9%A6.jpg",
+        "fileHash": "sha256-d9e55fd7cf162d3800e105a782d00b7ecc067b23d9d6a9f601812cc870ede5f3",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/kemo1111/MyPrivateCinema",
+        "fileSize": 133646,
+        "status": 1,
+        "language": "ar",
+        "authors": [
+            "Abodabodd"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "Live",
+            "Anime",
+            "Music",
+            "Documentary"
+        ],
+        "version": 11,
+        "internalName": "Youtube",
+        "description": "By Abodabodd - source: github.com/Abodabodd/re-3arabi",
+        "url": "https://raw.githubusercontent.com/kemo1111/MyPrivateCinema/builds/Youtube.cs3",
+        "name": "Youtube"
+    }
+]
