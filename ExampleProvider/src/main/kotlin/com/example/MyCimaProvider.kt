@@ -330,7 +330,11 @@ class MyCimaProvider : MainAPI() {
                 )
                 true
             }
-            else -> loadExtractor(target, data, subtitleCallback, callback)
+            else -> {
+                val ok = try { loadExtractor(target, data, subtitleCallback, callback) } catch (_: Exception) { false }
+                ok || (WebEmbedResolver.isJsEmbedHost(target) &&
+                    WebEmbedResolver.sniff("MyCima", "web " + (runCatching { java.net.URI(target).host }.getOrNull() ?: "server"), target, "", callback))
+            }
         }
     }
 
@@ -367,6 +371,19 @@ class MyCimaProvider : MainAPI() {
      * the time of one fetch, and gives every fingerprint an equal
      * chance instead of a fixed order. Each attempt has an explicit
      * 12s timeout so one slow attempt cannot hang the rest. */
+    /** v51: loadExtractor does not know okstream/fastvip; the app WebView loads the embed with NO
+     * Referer (okstream rejects any) and sniffs the real playlist, probe-checked. */
+    private suspend fun okstreamFallback(
+        embedUrl: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val viaExtractor = try { loadExtractor(embedUrl, null, subtitleCallback, callback) } catch (_: Exception) { false }
+        if (viaExtractor) return true
+        println("MyCima: okstream direct path failed for " + (runCatching { java.net.URI(embedUrl).host }.getOrNull() ?: "?") + ", trying WebView")
+        return WebEmbedResolver.sniff("MyCima", "okstream web", embedUrl, "", callback)
+    }
+
     private suspend fun resolveOkstream(
         embedUrl: String,
         subtitleCallback: (SubtitleFile) -> Unit,
@@ -398,7 +415,7 @@ class MyCimaProvider : MainAPI() {
         }
         val page = pages.firstOrNull { it != null && !MyCimaServers.isOkstreamRestricted(it) }
         if (page == null) {
-            return loadExtractor(embedUrl, null, subtitleCallback, callback)
+            return okstreamFallback(embedUrl, subtitleCallback, callback)
         }
         val unpacked = try {
             MyCimaServers.unpackPackedJs(page)
@@ -410,7 +427,7 @@ class MyCimaProvider : MainAPI() {
         val media = unpacked?.let { MyCimaServers.okstreamMediaUrl(it) }
             ?: MyCimaServers.okstreamMediaUrl(page)
         if (media == null) {
-            return loadExtractor(embedUrl, null, subtitleCallback, callback)
+            return okstreamFallback(embedUrl, subtitleCallback, callback)
         }
         val type = if (media.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
         callback(
