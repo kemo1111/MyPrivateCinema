@@ -252,7 +252,18 @@ class CimaNowProvider : MainAPI() {
                 )
                 true
             } else {
-                loadExtractor(embedUrl, referer, subtitleCallback, callback)
+                // Count what really comes out: loadExtractor returns true even when the
+                // extractor emitted nothing, which used to end in "No links found".
+                var emitted = 0
+                val counted: (ExtractorLink) -> Unit = { link ->
+                    emitted++
+                    callback(link)
+                }
+                loadExtractor(embedUrl, referer, subtitleCallback, counted)
+                if (emitted == 0) {
+                    CimaNowPageScan.scan(embedUrl, referer, subtitleCallback, counted)
+                }
+                emitted > 0
             }
         } catch (_: Exception) {
             false

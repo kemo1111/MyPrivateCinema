@@ -9,5 +9,9 @@ class CimaNowPlugin : Plugin() {
     override fun load(context: Context) {
         com.example.cf.CloudStreamActivityLocator.install(context)
         registerMainAPI(com.example.CimaNowProvider())
+        // Own players for the embed hosts Cima Now uses (matched by loadExtractor).
+        registerExtractorAPI(com.example.CimaNowUpns())
+        registerExtractorAPI(com.example.CimaNowByse())
+        registerExtractorAPI(com.example.CimamixUqload())
     }
 }
