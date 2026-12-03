@@ -24,7 +24,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 
 /**
@@ -72,10 +75,10 @@ object CimaNowWebView {
         "(function(){" +
         "var btn=document.getElementById('downloadbtn');" +
         "var clicked=false;" +
-        "if(btn&&!window.__cnAuto){window.__cnAuto=1;try{btn.click();clicked=true;}catch(e){}}" +
+        "if(btn&&!btn.disabled&&btn.offsetParent!==null&&!window.__cnAuto){window.__cnAuto=1;try{btn.click();clicked=true;}catch(e){}}" +
         "var out=[];" +
         "var walk=function(n,d){if(!n||d>30)return;if(n.nodeType!==1)return;" +
-        "if(n.tagName==='IFRAME'){var s=n.getAttribute('src')||'';" +
+        "if(n.tagName==='IFRAME'){var s=n.src||n.getAttribute('src')||'';" +
         "if(s.indexOf('http')===0&&s.indexOf('cimanow.cc/wp-')===-1){out.push(s);}" +
         "try{if(n.contentDocument)walk(n.contentDocument.body,d+1);}catch(e){}}" +
         "var ch=n.children;for(var i=0;i<ch.length;i++){walk(ch[i],d+1);}};" +
@@ -92,9 +95,9 @@ object CimaNowWebView {
         if (activity.isFinishing || activity.isDestroyed) {
             return HarvestResult(emptyList(), emptyList(), null)
         }
-        val res = withTimeoutOrNull(timeoutMs) {
+        val res = withTimeoutOrNull(timeoutMs + 2_000L) {
             withContext(Dispatchers.Main.immediate) {
-                harvestOnMain(activity, startUrl, siteLabel)
+                harvestOnMain(activity, startUrl, siteLabel, timeoutMs)
             }
         }
         return res ?: HarvestResult(emptyList(), emptyList(), null)
@@ -104,25 +107,30 @@ object CimaNowWebView {
     private suspend fun harvestOnMain(
         activity: Activity,
         startUrl: String,
-        siteLabel: String
+        siteLabel: String,
+        timeoutMs: Long
     ): HarvestResult = suspendCancellableCoroutine { cont ->
         val finished = AtomicBoolean(false)
         var dialogRef: Dialog? = null
         var webViewRef: WebView? = null
         var pollRunnable: Runnable? = null
+        var timeoutRunnable: Runnable? = null
 
-        val embeds = LinkedHashSet<String>()
-        val directs = LinkedHashSet<String>()
-        // Only touched on the main thread (poller + JS callbacks), so plain vars are fine.
-        var lastUrl: String? = null
-        var firstEmbedAt = 0L
-        var lastNewEmbedAt = 0L
+        val embeds = Collections.synchronizedSet(LinkedHashSet<String>())
+        val directs = Collections.synchronizedSet(LinkedHashSet<String>())
+        val lastUrl = AtomicReference<String?>(null)
+        val firstHitAt = AtomicLong(0L)
+        val lastNewHitAt = AtomicLong(0L)
 
         fun cleanupAndFinish() {
             if (!finished.compareAndSet(false, true)) return
+            val finalEmbeds = synchronized(embeds) { embeds.toList() }
+            val finalDirects = synchronized(directs) { directs.toList() }
             mainHandler.post {
                 pollRunnable?.let { mainHandler.removeCallbacks(it) }
                 pollRunnable = null
+                timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+                timeoutRunnable = null
                 runCatching { dialogRef?.dismiss() }
                 webViewRef?.let { wv ->
                     runCatching { wv.stopLoading() }
@@ -137,9 +145,9 @@ object CimaNowWebView {
             if (cont.isActive) {
                 cont.resume(
                     HarvestResult(
-                        embeds.toList(),
-                        directs.toList(),
-                        lastUrl
+                        finalEmbeds,
+                        finalDirects,
+                        lastUrl.get()
                     )
                 )
             }
@@ -205,19 +213,35 @@ object CimaNowWebView {
             cm.setAcceptThirdPartyCookies(wv, true)
         }
 
+        fun isJunkOrChallenge(url: String): Boolean {
+            val u = url.lowercase()
+            return u.contains("cimanow.cc/wp-") ||
+                u.contains("challenges.cloudflare.com") ||
+                u.contains("/cdn-cgi/") ||
+                u.contains("hcaptcha") ||
+                u.contains("recaptcha") ||
+                u.contains("googlesyndication") ||
+                u.contains("googletagmanager") ||
+                u.contains("doubleclick") ||
+                u.contains("adsterra") ||
+                u.contains("popads") ||
+                u.contains("histats")
+        }
+
         fun looksLikeEmbed(src: String): Boolean {
-            if (!src.startsWith("http")) return false
-            if (src.contains("cimanow.cc/wp-")) return false
-            if (src.contains("googlesyndication") || src.contains("doubleclick")) return false
-            return true
+            return src.startsWith("http", ignoreCase = true) && !isJunkOrChallenge(src)
+        }
+
+        fun recordHit() {
+            val now = System.currentTimeMillis()
+            firstHitAt.compareAndSet(0L, now)
+            lastNewHitAt.set(now)
         }
 
         fun maybeFinish() {
             if (finished.get()) return
-            // Done 10s after the last new embed once at least one was
-            // seen (enough for the user to tap one more server tab);
-            // the user can also close the dialog any time.
-            if (firstEmbedAt > 0 && System.currentTimeMillis() - lastNewEmbedAt > 10_000L) {
+            val first = firstHitAt.get()
+            if (first > 0L && System.currentTimeMillis() - lastNewHitAt.get() > 10_000L) {
                 cleanupAndFinish()
             }
         }
@@ -225,21 +249,19 @@ object CimaNowWebView {
         fun pollOnce(view: WebView) {
             if (finished.get()) return
             view.evaluateJavascript(HARVEST_JS) { raw ->
-                if (finished.get()) return@evaluateJavascript
+                if (finished.get() || raw.isNullOrBlank() || raw == "null") return@evaluateJavascript
                 try {
                     // raw is a JSON string literal containing our JSON object.
                     val unquoted = org.json.JSONArray("[$raw]").getString(0)
                     val obj = org.json.JSONObject(unquoted)
                     val u = obj.optString("u")
-                    if (u.isNotBlank()) lastUrl = u
+                    if (u.isNotBlank()) lastUrl.set(u)
                     val arr = obj.optJSONArray("f")
                     if (arr != null) {
                         for (i in 0 until arr.length()) {
                             val src = arr.optString(i).orEmpty()
                             if (looksLikeEmbed(src) && embeds.add(src)) {
-                                val now = System.currentTimeMillis()
-                                if (firstEmbedAt == 0L) firstEmbedAt = now
-                                lastNewEmbedAt = now
+                                recordHit()
                             }
                         }
                     }
@@ -252,7 +274,7 @@ object CimaNowWebView {
         wv.webChromeClient = WebChromeClient()
         wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                val scheme = request.url.scheme.orEmpty().lowercase()
+                val scheme = request.url?.scheme.orEmpty().lowercase()
                 return scheme != "http" && scheme != "https"
             }
 
@@ -264,14 +286,14 @@ object CimaNowWebView {
                 val u = request.url?.toString().orEmpty()
                 val path = u.substringBefore('?').lowercase()
                 if (path.endsWith(".m3u8") || path.endsWith(".mp4")) {
-                    if (!u.contains("cimanow.cc/wp-")) directs.add(u)
+                    if (!isJunkOrChallenge(u) && directs.add(u)) recordHit()
                 }
                 return super.shouldInterceptRequest(view, request)
             }
 
             override fun onPageFinished(view: WebView, loadedUrl: String?) {
                 super.onPageFinished(view, loadedUrl)
-                if (!loadedUrl.isNullOrBlank()) lastUrl = loadedUrl
+                if (!loadedUrl.isNullOrBlank()) lastUrl.set(loadedUrl)
                 pollOnce(view)
             }
         }
@@ -285,6 +307,8 @@ object CimaNowWebView {
             }
         }
         pollRunnable = poller
+        val onTimeout = Runnable { cleanupAndFinish() }
+        timeoutRunnable = onTimeout
 
         root.addView(header)
         root.addView(wv)
@@ -301,6 +325,7 @@ object CimaNowWebView {
             )
             wv.loadUrl(startUrl)
             mainHandler.postDelayed(poller, 1_500L)
+            mainHandler.postDelayed(onTimeout, timeoutMs)
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {

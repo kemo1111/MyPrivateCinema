@@ -310,7 +310,7 @@ class CimaNowProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit,
         notes: MutableList<String>
     ): Boolean {
-        var found = false
+        val found = java.util.concurrent.atomic.AtomicBoolean(false)
         // ---- Path 1: direct watching/ page ----
         val watchingUrl = CimaNowWatch.watchingUrl(data)
         val rawHtml = try {
@@ -318,6 +318,8 @@ class CimaNowProvider : MainAPI() {
             // page is not an encrypted watch page, so decrypting it
             // returns null and we fall through to path 2 below.
             getText(watchingUrl, mapOf("Referer" to data), 12L, { h -> runCatching { CimaNowWatch.decryptWatchPage(h) }.getOrNull() != null }, data)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             notes.add("watch page: ${e.javaClass.simpleName}")
             null
@@ -342,21 +344,25 @@ class CimaNowProvider : MainAPI() {
                 // The page's own selected embed, if present, is free.
                 try {
                     CimaNowWatch.defaultEmbed(decrypted)?.let { embed ->
-                        if (resolveEmbed(embed, watchingUrl, "Cima Now", subtitleCallback, callback)) found = true
+                        if (resolveEmbed(embed, watchingUrl, "Cima Now", subtitleCallback, callback)) found.set(true)
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                 }
                 servers.amap { server ->
                     try {
                         val switchHtml = getText(CimaNowWatch.switchUrl(mainUrl, server), mapOf("Referer" to watchingUrl), 15L)
                         val embed = CimaNowWatch.iframeFromSwitch(switchHtml) ?: return@amap
-                        if (resolveEmbed(embed, watchingUrl, server.name, subtitleCallback, callback)) found = true
+                        if (resolveEmbed(embed, watchingUrl, server.name, subtitleCallback, callback)) found.set(true)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
                     } catch (_: Exception) {
                     }
                 }
             }
         }
-        if (found) return true
+        if (found.get()) return true
         // ---- Path 2 (v3): WebView harvest ----
         try {
             val activity = com.example.cf.CloudStreamActivityLocator.currentActivity()
@@ -367,18 +373,22 @@ class CimaNowProvider : MainAPI() {
                 throw e
             } catch (_: Exception) {
                 null
-            } ?: CimaNowWatch.watchingUrl(data)
+            } ?: data
             val res = CimaNowWebView.harvest(activity, startUrl, "Cima Now")
             notes.add("webview: ${res.embeds.size} embeds ${res.directMedia.size} media")
             for (m in res.directMedia) {
                 try {
-                    if (resolveEmbed(m, res.finalUrl ?: data, "Cima Now", subtitleCallback, callback)) found = true
+                    if (resolveEmbed(m, res.finalUrl ?: data, "Cima Now", subtitleCallback, callback)) found.set(true)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                 }
             }
             res.embeds.amap { embed ->
                 try {
-                    if (resolveEmbed(embed, res.finalUrl ?: data, CimaNowWatch.hostName(embed), subtitleCallback, callback)) found = true
+                    if (resolveEmbed(embed, res.finalUrl ?: data, CimaNowWatch.hostName(embed), subtitleCallback, callback)) found.set(true)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                 }
             }
@@ -386,6 +396,6 @@ class CimaNowProvider : MainAPI() {
             throw e
         } catch (_: Exception) {
         }
-        return found
+        return found.get()
     }
 }
