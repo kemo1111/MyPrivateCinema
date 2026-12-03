@@ -270,31 +270,18 @@ class CimaNowProvider : MainAPI() {
         }
     }
 
-    // Watch flow (see CimaNowWatch + CimaNowWebView for the full
-    // documented chain). Two paths, in order:
-    //  1. Direct: fetch <detail-url>watching/ with the detail page
-    //     as Referer; if the server answers with an encrypted watch
-    //     page in a known format, decrypt it, read the <ul id="watch">
-    //     server list, and resolve every server through
-    //     core.php?action=switch. As of 2026-12-03 the site serves its
-    //     marketing landing page here unless the URL carries a
-    //     ?token= from the freex countdown flow, so this path usually
-    //     finds nothing - kept as a cheap first try.
-    //  2. v3 WebView harvest: the freex shortlink (or watching/ when
-    //     no button exists) is opened in a small visible WebView; the
-    //     site's own scripts pass the countdown, run the kx handshake
-    //     and decrypt the watch page; the provider collects the embed
-    //     iframe URLs and any .m3u8/.mp4 the player requests. The user
-    //     taps the countdown button and server tabs in the visible
-    //     dialog (the site demands trusted taps); the WebView is
-    //     configured to look like the device's normal mobile Chrome
-    //     (UA without "; wv)", Referer, no injected JS before the
-    //     watch page) because freex2line.online hard-blocks the
-    //     stock WebView while the phone browser passes. See CimaNowWebView for why plain
-    //     HTTP can no longer do this (wp-json 403, signed switch,
-    //     server-keyed encryption).
-    // When both paths fail this returns false instead of fake
-    // links; browsing/search/detail still work.
+    // Watch flow (v5, real-browser handoff):
+    //  1. Read the detail page and take the freex shortlink behind its watch
+    //     button (falls back to the detail page itself, where the user taps the
+    //     site's own watch button in the browser).
+    //  2. Open it in the phone's real browser and ask the user to paste the final
+    //     cimanow.cc/.../watching/?token=<64 hex> address (CimaNowBrowserHandoff).
+    //     Cloudflare rejects the embedded WebView on freex2line.online, so the
+    //     check is never loaded in-app and nothing is bypassed.
+    //  3. Load only that validated watching page in a small WebView and collect
+    //     the embed iframes and direct m3u8/mp4 requests (CimaNowWebView).
+    // When this fails it returns false instead of fake links; browsing, search
+    // and detail pages still work.
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -314,74 +301,24 @@ class CimaNowProvider : MainAPI() {
         notes: MutableList<String>
     ): Boolean {
         val found = java.util.concurrent.atomic.AtomicBoolean(false)
-        // ---- Path 1: direct watching/ page ----
-        val watchingUrl = CimaNowWatch.watchingUrl(data)
-        val rawHtml = try {
-            // The gate redirects blocked requests to /home/; that
-            // page is not an encrypted watch page, so decrypting it
-            // returns null and we fall through to path 2 below.
-            getText(watchingUrl, mapOf("Referer" to data), 12L, { h -> runCatching { CimaNowWatch.decryptWatchPage(h) }.getOrNull() != null }, data)
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            notes.add("watch page: ${e.javaClass.simpleName}")
-            null
-        }
-        notes.add("watch: $lastInfo")
-        val decrypted = rawHtml?.let {
-            try {
-                CimaNowWatch.decryptWatchPage(it)
-            } catch (_: Exception) {
-                null
-            }
-        }
-        if (rawHtml != null && decrypted == null) notes.add("watch page gated/not decryptable")
-        if (decrypted != null) {
-            val servers = try {
-                CimaNowWatch.servers(decrypted)
-            } catch (_: Exception) {
-                emptyList()
-            }
-            notes.add("servers ${servers.size}")
-            if (servers.isNotEmpty()) {
-                // The page's own selected embed, if present, is free.
-                try {
-                    CimaNowWatch.defaultEmbed(decrypted)?.let { embed ->
-                        if (resolveEmbed(embed, watchingUrl, "Cima Now", subtitleCallback, callback)) found.set(true)
-                    }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                }
-                servers.amap { server ->
-                    try {
-                        val switchHtml = getText(CimaNowWatch.switchUrl(mainUrl, server), mapOf("Referer" to watchingUrl), 15L)
-                        val embed = CimaNowWatch.iframeFromSwitch(switchHtml) ?: return@amap
-                        if (resolveEmbed(embed, watchingUrl, server.name, subtitleCallback, callback)) found.set(true)
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                    }
-                }
-            }
-        }
-        if (found.get()) return true
-        // ---- Path 2 (v3): WebView harvest ----
         try {
             val activity = com.example.cf.CloudStreamActivityLocator.currentActivity()
-            if (activity == null) { notes.add("webview: no activity"); return false }
-            val startUrl = try {
+            if (activity == null) { notes.add("no activity"); return false }
+            val freex = try {
                 CimaNowWatch.freexLink(getText(data, emptyMap(), 12L, null, data))
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
                 null
-            } ?: data
-            val res = CimaNowWebView.harvest(activity, startUrl, "Cima Now", referer = data)
+            }
+            if (freex == null) notes.add("no freex link")
+            val watchUrl = CimaNowBrowserHandoff.ask(activity, freex ?: data, "Cima Now")
+            if (watchUrl == null) { notes.add("cancelled"); return false }
+            val res = CimaNowWebView.harvest(activity, watchUrl, "Cima Now")
             notes.add("webview: ${res.embeds.size} embeds ${res.directMedia.size} media")
             for (m in res.directMedia) {
                 try {
-                    if (resolveEmbed(m, res.finalUrl ?: data, "Cima Now", subtitleCallback, callback)) found.set(true)
+                    if (resolveEmbed(m, res.finalUrl ?: watchUrl, "Cima Now", subtitleCallback, callback)) found.set(true)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -389,7 +326,7 @@ class CimaNowProvider : MainAPI() {
             }
             res.embeds.amap { embed ->
                 try {
-                    if (resolveEmbed(embed, res.finalUrl ?: data, CimaNowWatch.hostName(embed), subtitleCallback, callback)) found.set(true)
+                    if (resolveEmbed(embed, res.finalUrl ?: watchUrl, CimaNowWatch.hostName(embed), subtitleCallback, callback)) found.set(true)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -397,7 +334,8 @@ class CimaNowProvider : MainAPI() {
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            notes.add(e.javaClass.simpleName)
         }
         return found.get()
     }
