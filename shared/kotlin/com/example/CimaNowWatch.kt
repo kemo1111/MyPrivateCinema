@@ -265,71 +265,40 @@ object CimaNowWatch {
     }
 
     // ------------------------------------------------------------------
-    // v45 fallback: reach core.php?action=switch WITHOUT the
-    // Turnstile-gated watch page.
-    //
-    // The switch endpoint only needs (index, postId). The postId is
-    // NOT in the detail page HTML (verified on the live حليمو 2017
-    // fixture: the page only carries the freex watch button), but
-    // WordPress exposes it through its public REST API:
-    //   GET /wp-json/wp/v2/posts?slug=<slug>&per_page=1
-    //     -> [{"id": 136125, "slug": "...", ...}]
-    // The known server indices are the ones from the real July 2026
-    // decrypted watch page (ul#watch): 00 Cima Now, 66 Upnshare,
-    // 32 Filemoon, 7 OK, 30 VK, 12 Uqload. If the site rotated them,
-    // switch simply returns no iframe and that index is skipped.
-    // Best effort and UNVERIFIED from the dev VM (Cloudflare blocks
-    // the whole domain there with a 403 challenge) - it only runs
-    // after the direct watching/ path has already failed, and any
-    // failure returns no links instead of fake ones. On a phone in
-    // Egypt the catalog itself loads, so wp-json + switch may work
-    // there; see README for what to test.
+    // v45 fallback REMOVED in v3 (verified dead 2026-12-03):
+    // /wp-json/wp/v2/posts answers 403 with the "ستوب! المخرج عايز كدة"
+    // block page for everyone (browser included), and
+    // core.php?action=switch 403s without a per-session signature
+    // (_chk/st) that only the watch page's own scripts can compute.
+    // The v3 replacement is the WebView harvest in CimaNowWebView.
     // ------------------------------------------------------------------
 
-    /** Server indices (with their names) from the real July 2026
-     * decrypted watch page. */
-    val KNOWN_SERVER_INDICES: List<Pair<String, String>> = listOf(
-        "00" to "Cima Now",
-        "66" to "Upnshare",
-        "32" to "Filemoon",
-        "7" to "OK",
-        "30" to "VK",
-        "12" to "Uqload"
-    )
+    /** The freex shortlink behind the detail page's "شاهد وحمل الان"
+     * button (rm.freex2line.online/loadon/?link=<base64>). Null when
+     * the page has none. */
+    fun freexLink(html: String): String? {
+        val m = Regex("""https?://rm\.freex2line\.online/loadon/\?link=[A-Za-z0-9+/=_\-]+""").find(html)
+            ?: Regex("""rm\.freex2line\.online/loadon/\?link=[A-Za-z0-9+/=_\-]+""").find(html)
+        return m?.value?.let { if (it.startsWith("http")) it else "https://$it" }
+    }
 
-    /** Last path segment of a detail/episode URL, URL-decoded:
-     * the WordPress post slug (e.g. فيلم-حليمو-...-2017). Null
-     * when the URL has no usable segment. */
-    fun postSlug(detailUrl: String): String? {
-        return try {
-            val noQuery = detailUrl.substringBefore('?').substringBefore('#').trimEnd('/')
-            // Nothing after the host -> no slug (e.g. https://cimanow.cc/).
-            val afterHost = noQuery.substringAfter("://").substringAfter('/', "")
-            if (afterHost.isBlank()) return null
-            val seg = afterHost.substringAfterLast('/').trim()
-            if (seg.isBlank()) return null
-            java.net.URLDecoder.decode(seg, "UTF-8").takeIf { it.isNotBlank() }
+    /** Display name for an embed/media URL, from its host. */
+    fun hostName(url: String): String {
+        val host = try {
+            java.net.URI(url).host?.lowercase() ?: ""
         } catch (_: Exception) {
-            null
+            ""
         }
-    }
-
-    /** WordPress REST lookup for one post by slug. */
-    fun wpJsonUrl(mainUrl: String, slug: String): String {
-        val enc = java.net.URLEncoder.encode(slug, "UTF-8")
-        return "$mainUrl/wp-json/wp/v2/posts?slug=$enc&per_page=1"
-    }
-
-    /** First post id in a wp-json /posts response
-     * ([{"id": 136125, ...}]). Null when the array is empty or the
-     * response is not a post list (error page, challenge, ...). */
-    fun postIdFromWpJson(json: String): String? {
-        return try {
-            val t = json.trim()
-            if (!t.startsWith("[")) return null
-            Regex(""""id"\s*:\s*(\d+)""").find(t)?.groupValues?.getOrNull(1)
-        } catch (_: Exception) {
-            null
+        return when {
+            host.contains("vk.com") || host.contains("vkvideo") -> "VK"
+            host.contains("ok.ru") -> "OK"
+            host.contains("uqload") -> "Uqload"
+            host.contains("upns.online") -> "UpnShare"
+            host.contains("cimanowtv.com") -> "Cima Now"
+            host.contains("filemoon") -> "Filemoon"
+            host.isBlank() -> "Cima Now"
+            else -> host.substringBeforeLast('.').substringAfterLast('.')
+                .replaceFirstChar { it.uppercase() }
         }
     }
 }
