@@ -284,10 +284,13 @@ class CimaNowProvider : MainAPI() {
     //     no button exists) is opened in a small visible WebView; the
     //     site's own scripts pass the countdown, run the kx handshake
     //     and decrypt the watch page; the provider collects the embed
-    //     iframe URLs and any .m3u8/.mp4 the player requests. The
-    //     countdown button is auto-clicked; server tabs respond only
-    //     to trusted taps, so the user can tap another server in the
-    //     dialog to load it too. See CimaNowWebView for why plain
+    //     iframe URLs and any .m3u8/.mp4 the player requests. The user
+    //     taps the countdown button and server tabs in the visible
+    //     dialog (the site demands trusted taps); the WebView is
+    //     configured to look like the device's normal mobile Chrome
+    //     (UA without "; wv)", Referer, no injected JS before the
+    //     watch page) because freex2line.online hard-blocks the
+    //     stock WebView while the phone browser passes. See CimaNowWebView for why plain
     //     HTTP can no longer do this (wp-json 403, signed switch,
     //     server-keyed encryption).
     // When both paths fail this returns false instead of fake
@@ -374,7 +377,7 @@ class CimaNowProvider : MainAPI() {
             } catch (_: Exception) {
                 null
             } ?: data
-            val res = CimaNowWebView.harvest(activity, startUrl, "Cima Now")
+            val res = CimaNowWebView.harvest(activity, startUrl, "Cima Now", referer = data)
             notes.add("webview: ${res.embeds.size} embeds ${res.directMedia.size} media")
             for (m in res.directMedia) {
                 try {
