@@ -1,6 +1,6 @@
 // Standalone plugin (per-site split). Shared sources are copied in from ExampleProvider at build time
 // (each .cs3 is its own classloader, so shared code is compiled into every plugin).
-version = 3
+version = 4
 
 val sharedSrc = layout.buildDirectory.dir("shared-src")
 val syncShared = tasks.register<Sync>("syncSharedSources") {

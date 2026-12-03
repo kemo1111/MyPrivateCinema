@@ -14,6 +14,7 @@ import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -24,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.net.URI
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -31,7 +33,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 
 /**
- * v3: WebView-driven watch resolver for Cima Now.
+ * v3+: Visible WebView watch resolver for Cima Now (untested on device).
  *
  * Why this exists (all verified live 2026-12-03 from a real browser):
  *  - <detail>watching/ without a ?token= now serves the site's
@@ -44,20 +46,24 @@ import kotlin.coroutines.resume
  *    signature (_chk FNV hash + st ticket) that the watch page's own
  *    scripts compute from a server-issued kx handshake; the kx
  *    endpoint itself 403s plain requests. Pure-HTTP playback is over.
- *  - The watch page is a new encryption (payload in a
- *    <script type="text/plain" data-...> attribute, xorshift
- *    bootstrap, server key share) that only the site's own
+ *  - The watch page is a new encryption that only the site's own
  *    JavaScript can unwrap.
  *
- * So the provider loads the watch flow in a small visible WebView,
- * lets the site's own scripts do their work, and harvests the embed
- * iframe URLs that appear (plus any .m3u8/.mp4 the player requests).
- * The countdown button is auto-clicked once per page; if the site
- * demands a real tap (Turnstile), the dialog is visible and the user
- * taps it. Server tabs respond only to trusted taps, so the user can
- * tap another server in the dialog to load it; every embed that
- * shows up is collected. Nothing is solved or bypassed
- * automatically beyond a plain button click.
+ * v3+ device test (2026-12-03): freex2line.online showed its "turn
+ * off your VPN" page and then a hard Cloudflare block inside the
+ * dialog while the same flow passed in the phone's normal browser.
+ * Stock WebView bot signals: "; wv)" + "Version/4.0" in the UA, the
+ * X-Requested-With app header, no Referer, and our own injected-JS
+ * polling plus a synthetic (isTrusted=false) #downloadbtn click
+ * running during the freex/Turnstile pages. So the WebView is now
+ * configured to match normal mobile Chrome on the same device
+ * (strips "; wv" / "Version/x.y" while preserving the real Chromium version,
+ * disables X-Requested-With when supported by host androidx.webkit, keeps
+ * standard cache/storage/cookies, and sends the detail-page Referer).
+ *
+ * Does NOT auto-click #downloadbtn and does NOT inject any JS while on
+ * freex / Cloudflare pages; DOM harvesting starts only after the WebView
+ * lands on the CimaNow watch page.
  */
 object CimaNowWebView {
 
@@ -69,13 +75,10 @@ object CimaNowWebView {
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    // DOM walk (no querySelector: the watch page hooks it to hide
-    // iframes from scripts). Returns JSON {u, f[], clicked}.
+    // Pure DOM walk (no querySelector: the watch page hooks it to hide iframes).
+    // No auto-clicking; only executed once the WebView reaches the watch page.
     private const val HARVEST_JS =
         "(function(){" +
-        "var btn=document.getElementById('downloadbtn');" +
-        "var clicked=false;" +
-        "if(btn&&!btn.disabled&&btn.offsetParent!==null&&!window.__cnAuto){window.__cnAuto=1;try{btn.click();clicked=true;}catch(e){}}" +
         "var out=[];" +
         "var walk=function(n,d){if(!n||d>30)return;if(n.nodeType!==1)return;" +
         "if(n.tagName==='IFRAME'){var s=n.src||n.getAttribute('src')||'';" +
@@ -83,21 +86,52 @@ object CimaNowWebView {
         "try{if(n.contentDocument)walk(n.contentDocument.body,d+1);}catch(e){}}" +
         "var ch=n.children;for(var i=0;i<ch.length;i++){walk(ch[i],d+1);}};" +
         "try{walk(document.body,0);}catch(e){}" +
-        "return JSON.stringify({u:location.href,f:out,c:clicked});})()"
+        "return JSON.stringify({u:location.href,f:out});})()"
+
+    /** Remove WebView-only tokens while preserving the device's real Chromium version. */
+    private fun cleanMobileChromeUa(raw: String): String = raw
+        .replace("; wv)", ")")
+        .replace(Regex("""Version/\d+\.\d+\s*"""), "")
+        .replace(Regex("""\s{2,}"""), " ")
+        .trim()
+
+    /**
+     * Best-effort removal of WebView's X-Requested-With header via AndroidX WebKit
+     * (reflective so no new Gradle dependency is required; no-op if host lacks it).
+     */
+    private fun disableRequestedWithHeader(settings: WebSettings) {
+        runCatching {
+            val featureClass = Class.forName("androidx.webkit.WebViewFeature")
+            val isSupported = featureClass.getMethod("isFeatureSupported", String::class.java)
+            val supported = isSupported.invoke(null, "REQUESTED_WITH_HEADER_ALLOW_LIST") as? Boolean ?: false
+            if (!supported) return
+            val compatClass = Class.forName("androidx.webkit.WebSettingsCompat")
+            val setter = compatClass.getMethod(
+                "setRequestedWithHeaderOriginAllowList",
+                WebSettings::class.java,
+                Set::class.java
+            )
+            setter.invoke(null, settings, emptySet<String>())
+        }
+    }
+
+    private fun hostOf(url: String?): String =
+        if (url.isNullOrBlank()) "" else runCatching { URI(url).host.orEmpty().lowercase() }.getOrDefault("")
 
     @SuppressLint("SetJavaScriptEnabled")
     suspend fun harvest(
         activity: Activity,
         startUrl: String,
         siteLabel: String,
-        timeoutMs: Long = 90_000L
+        timeoutMs: Long = 90_000L,
+        referer: String? = null
     ): HarvestResult {
         if (activity.isFinishing || activity.isDestroyed) {
             return HarvestResult(emptyList(), emptyList(), null)
         }
         val res = withTimeoutOrNull(timeoutMs + 2_000L) {
             withContext(Dispatchers.Main.immediate) {
-                harvestOnMain(activity, startUrl, siteLabel, timeoutMs)
+                harvestOnMain(activity, startUrl, siteLabel, timeoutMs, referer)
             }
         }
         return res ?: HarvestResult(emptyList(), emptyList(), null)
@@ -108,7 +142,8 @@ object CimaNowWebView {
         activity: Activity,
         startUrl: String,
         siteLabel: String,
-        timeoutMs: Long
+        timeoutMs: Long,
+        referer: String?
     ): HarvestResult = suspendCancellableCoroutine { cont ->
         val finished = AtomicBoolean(false)
         var dialogRef: Dialog? = null
@@ -121,6 +156,7 @@ object CimaNowWebView {
         val lastUrl = AtomicReference<String?>(null)
         val firstHitAt = AtomicLong(0L)
         val lastNewHitAt = AtomicLong(0L)
+        val watchHost = hostOf(referer).ifBlank { "cimanow" }
 
         fun cleanupAndFinish() {
             if (!finished.compareAndSet(false, true)) return
@@ -131,6 +167,9 @@ object CimaNowWebView {
                 pollRunnable = null
                 timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
                 timeoutRunnable = null
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    runCatching { CookieManager.getInstance().flush() }
+                }
                 runCatching { dialogRef?.dismiss() }
                 webViewRef?.let { wv ->
                     runCatching { wv.stopLoading() }
@@ -201,9 +240,20 @@ object CimaNowWebView {
             )
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.databaseEnabled = true
+            settings.cacheMode = WebSettings.LOAD_DEFAULT
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
             settings.mediaPlaybackRequiresUserGesture = false
+            settings.setSupportMultipleWindows(false)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            }
+            val cleanedUa = cleanMobileChromeUa(settings.userAgentString.orEmpty())
+            if (cleanedUa.isNotBlank()) {
+                settings.userAgentString = cleanedUa
+            }
+            disableRequestedWithHeader(settings)
         }
         webViewRef = wv
 
@@ -228,8 +278,17 @@ object CimaNowWebView {
                 u.contains("histats")
         }
 
-        fun looksLikeEmbed(src: String): Boolean {
-            return src.startsWith("http", ignoreCase = true) && !isJunkOrChallenge(src)
+        fun looksLikeEmbed(src: String): Boolean =
+            src.startsWith("http", ignoreCase = true) && !isJunkOrChallenge(src)
+
+        /** Only harvest once the WebView has actually reached the CimaNow watch page. */
+        fun isOnWatchPage(url: String?): Boolean {
+            if (url.isNullOrBlank()) return false
+            val u = url.lowercase()
+            if (u.contains("challenges.cloudflare.com") || u.contains("/cdn-cgi/")) return false
+            val h = hostOf(u)
+            val onCimaNow = h.contains("cimanow") || (watchHost.isNotEmpty() && h.contains(watchHost))
+            return onCimaNow && (u.contains("/watching") || u.contains("token="))
         }
 
         fun recordHit() {
@@ -248,10 +307,16 @@ object CimaNowWebView {
 
         fun pollOnce(view: WebView) {
             if (finished.get()) return
+            val curUrl = view.url
+            if (!curUrl.isNullOrBlank()) lastUrl.set(curUrl)
+            // Never inject or run JS while on freex2line / Cloudflare pages.
+            if (!isOnWatchPage(curUrl)) {
+                maybeFinish()
+                return
+            }
             view.evaluateJavascript(HARVEST_JS) { raw ->
                 if (finished.get() || raw.isNullOrBlank() || raw == "null") return@evaluateJavascript
                 try {
-                    // raw is a JSON string literal containing our JSON object.
                     val unquoted = org.json.JSONArray("[$raw]").getString(0)
                     val obj = org.json.JSONObject(unquoted)
                     val u = obj.optString("u")
@@ -282,11 +347,12 @@ object CimaNowWebView {
                 view: WebView,
                 request: WebResourceRequest
             ): WebResourceResponse? {
-                // Observe only: direct media the player fetches is a playable link.
                 val u = request.url?.toString().orEmpty()
                 val path = u.substringBefore('?').lowercase()
                 if (path.endsWith(".m3u8") || path.endsWith(".mp4")) {
-                    if (!isJunkOrChallenge(u) && directs.add(u)) recordHit()
+                    if (!isJunkOrChallenge(u) && directs.add(u)) {
+                        recordHit()
+                    }
                 }
                 return super.shouldInterceptRequest(view, request)
             }
@@ -294,7 +360,9 @@ object CimaNowWebView {
             override fun onPageFinished(view: WebView, loadedUrl: String?) {
                 super.onPageFinished(view, loadedUrl)
                 if (!loadedUrl.isNullOrBlank()) lastUrl.set(loadedUrl)
-                pollOnce(view)
+                if (isOnWatchPage(loadedUrl)) {
+                    pollOnce(view)
+                }
             }
         }
 
@@ -323,7 +391,16 @@ object CimaNowWebView {
                 (dm.widthPixels * 0.94).toInt(),
                 (dm.heightPixels * 0.78).toInt()
             )
-            wv.loadUrl(startUrl)
+            val navHeaders = if (!referer.isNullOrBlank()) {
+                mapOf("Referer" to referer)
+            } else {
+                emptyMap()
+            }
+            if (navHeaders.isNotEmpty()) {
+                wv.loadUrl(startUrl, navHeaders)
+            } else {
+                wv.loadUrl(startUrl)
+            }
             mainHandler.postDelayed(poller, 1_500L)
             mainHandler.postDelayed(onTimeout, timeoutMs)
         } catch (e: CancellationException) {
