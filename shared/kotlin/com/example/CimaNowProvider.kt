@@ -270,28 +270,28 @@ class CimaNowProvider : MainAPI() {
         }
     }
 
-    // Watch flow (see CimaNowWatch for the full documented chain):
-    // the detail page's watch button is a freex shortlink, and the
-    // real watch page is encrypted and gated by a Cloudflare
-    // Turnstile captcha that only a real browser can solve. So the
-    // provider tries TWO paths, in order:
+    // Watch flow (see CimaNowWatch + CimaNowWebView for the full
+    // documented chain). Two paths, in order:
     //  1. Direct: fetch <detail-url>watching/ with the detail page
     //     as Referer; if the server answers with an encrypted watch
-    //     page, decrypt it, read the <ul id="watch"> server list,
-    //     and resolve every server through core.php?action=switch.
-    //  2. v45 fallback: WordPress REST API -> post id -> the same
-    //     core.php?action=switch for each known server index. The
-    //     switch endpoint itself needs no Turnstile token, so if
-    //     the phone can reach wp-json + core.php, real servers come
-    //     back even while the watch page stays gated. Best effort
-    //     and unverified from the dev VM (Cloudflare 403s the whole
-    //     domain there) - see CimaNowWatch + README.
+    //     page in a known format, decrypt it, read the <ul id="watch">
+    //     server list, and resolve every server through
+    //     core.php?action=switch. As of 2026-12-03 the site serves its
+    //     marketing landing page here unless the URL carries a
+    //     ?token= from the freex countdown flow, so this path usually
+    //     finds nothing - kept as a cheap first try.
+    //  2. v3 WebView harvest: the freex shortlink (or watching/ when
+    //     no button exists) is opened in a small visible WebView; the
+    //     site's own scripts pass the countdown, run the kx handshake
+    //     and decrypt the watch page; the provider collects the embed
+    //     iframe URLs and any .m3u8/.mp4 the player requests. The
+    //     countdown button is auto-clicked; server tabs respond only
+    //     to trusted taps, so the user can tap another server in the
+    //     dialog to load it too. See CimaNowWebView for why plain
+    //     HTTP can no longer do this (wp-json 403, signed switch,
+    //     server-keyed encryption).
     // When both paths fail this returns false instead of fake
-    // links; browsing/search/detail still work. A WebView surf
-    // (open the watch page, let the user solve the captcha, read
-    // the stream off the network) is the only way to play when
-    // the gate is up, and it is out of scope for this plain
-    // MainAPI provider - see README.
+    // links; browsing/search/detail still work.
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -357,51 +357,35 @@ class CimaNowProvider : MainAPI() {
             }
         }
         if (found) return true
-        // ---- Path 2 (v45 fallback): wp-json -> post id -> switch ----
-        // v46: استدعاءات switch الستة تعمل بالتوازي (amap) بدلاً من واحداً
-        // تلو الآخر: بالتتابع كان يمكن أن تحرق 6 × 15 ثانية = 90 ثانية بعد
-        // محاولة المسار المباشر. واستعلام wp-json يحصل على محاولة ثانية
-        // بترويسات مخفّفة (بدون Referer) إذا لم تُرجع الأولى معرّف منشور.
+        // ---- Path 2 (v3): WebView harvest ----
         try {
-            val slug = CimaNowWatch.postSlug(data) ?: return false
-            val wpJson = wpJsonWithFallback(slug, data)
-            if (wpJson == null) { notes.add("wp-json: $lastInfo"); return false }
-            val postId = CimaNowWatch.postIdFromWpJson(wpJson)
-            if (postId == null) { notes.add("wp-json no post id (${wpJson.length}b)"); return false }
-            notes.add("post $postId")
-            CimaNowWatch.KNOWN_SERVER_INDICES.amap { (index, name) ->
+            val activity = com.example.cf.CloudStreamActivityLocator.currentActivity()
+            if (activity == null) { notes.add("webview: no activity"); return false }
+            val startUrl = try {
+                CimaNowWatch.freexLink(getText(data, emptyMap(), 12L, null, data))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            } ?: CimaNowWatch.watchingUrl(data)
+            val res = CimaNowWebView.harvest(activity, startUrl, "Cima Now")
+            notes.add("webview: ${res.embeds.size} embeds ${res.directMedia.size} media")
+            for (m in res.directMedia) {
                 try {
-                    val server = CimaNowWatch.Server(index, postId, name)
-                    val switchHtml = getText(CimaNowWatch.switchUrl(mainUrl, server), mapOf("Referer" to data), 15L)
-                    val embed = CimaNowWatch.iframeFromSwitch(switchHtml)
-                    if (embed == null) { notes.add("$name: no iframe (${switchHtml.length}b)"); return@amap }
-                    if (resolveEmbed(embed, data, name, subtitleCallback, callback)) found = true
-                    else notes.add("$name: embed unresolved")
-                } catch (e: Exception) {
-                    notes.add("$name: ${e.javaClass.simpleName}")
+                    if (resolveEmbed(m, res.finalUrl ?: data, "Cima Now", subtitleCallback, callback)) found = true
+                } catch (_: Exception) {
                 }
             }
+            res.embeds.amap { embed ->
+                try {
+                    if (resolveEmbed(embed, res.finalUrl ?: data, CimaNowWatch.hostName(embed), subtitleCallback, callback)) found = true
+                } catch (_: Exception) {
+                }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (_: Exception) {
         }
         return found
-    }
-
-    /** استعلام wp-json مع محاولة ثانية بترويسات مخفّفة (بدون Referer):
-     * أحياناً يتحدّى Cloudflare المحاولة الأولى المُبصَّمة ويمرّر
-     * الثانية الأبسط. يعيد نص الاستجابة الخام، أو null إذا فشلت
-     * المحاولتان. */
-    private suspend fun wpJsonWithFallback(slug: String, referer: String): String? {
-        val url = CimaNowWatch.wpJsonUrl(mainUrl, slug)
-        val first = try {
-            getText(url, mapOf("Referer" to referer), 15L, { j -> CimaNowWatch.postIdFromWpJson(j) != null }, referer)
-        } catch (_: Exception) {
-            null
-        }
-        if (first != null && CimaNowWatch.postIdFromWpJson(first) != null) return first
-        return try {
-            getText(url, emptyMap(), 15L, { j -> CimaNowWatch.postIdFromWpJson(j) != null }, referer)
-        } catch (_: Exception) {
-            null
-        }
     }
 }

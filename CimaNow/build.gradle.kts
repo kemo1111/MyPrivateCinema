@@ -1,12 +1,12 @@
 // Standalone plugin (per-site split). Shared sources are copied in from ExampleProvider at build time
 // (each .cs3 is its own classloader, so shared code is compiled into every plugin).
-version = 2
+version = 3
 
 val sharedSrc = layout.buildDirectory.dir("shared-src")
 val syncShared = tasks.register<Sync>("syncSharedSources") {
     filteringCharset = "UTF-8"
     from("../shared/kotlin/com/example") {
-        include("CimaNowProvider.kt", "CimaNowParser.kt", "CimaNowWatch.kt", "CimaNowExtractors.kt", "CimamixExtractors.kt", "cf/CfChallengeDialog.kt", "cf/CfSession.kt", "cf/CloudStreamActivityLocator.kt")
+        include("CimaNowProvider.kt", "CimaNowParser.kt", "CimaNowWatch.kt", "CimaNowWebView.kt", "CimaNowExtractors.kt", "CimamixExtractors.kt", "cf/CfChallengeDialog.kt", "cf/CfSession.kt", "cf/CloudStreamActivityLocator.kt")
         filter { line -> line.replace("override var name = \"Cima Now\"", "override var name = \"CimaNow\"") }
     }
     into(sharedSrc.map { it.dir("com/example") })
